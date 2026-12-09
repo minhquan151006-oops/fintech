@@ -302,8 +302,14 @@ elif page == "Admin":
             col2.metric("Số đơn hàng", len(day_orders))
             if day_orders:
                 st.dataframe([{"Mã đơn": o["order_id"], "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Tổng tiền (₫)": o["total"]} for o in day_orders], use_container_width=True, hide_index=True)
-                csv_rows = ["order_id,created_at,customer,total"] + [f'"{o["order_id"]}","{o["created_at']}","{o.get("customer", "").replace(chr(34), chr(39))}",{o["total"]}' for o in day_orders]
-                st.download_button("⬇️ Tải báo cáo CSV", "\n".join(csv_rows).encode("utf-8-sig"), file_name=f"doanh-thu-{report_date.isoformat()}.csv", mime="text/csv")
+                import csv
+                import io
+                csv_buffer = io.StringIO()
+                writer = csv.writer(csv_buffer)
+                writer.writerow(["order_id", "created_at", "customer", "total"])
+                for order in day_orders:
+                    writer.writerow([order["order_id"], order["created_at"], order.get("customer", ""), order["total"]])
+                st.download_button("⬇️ Tải báo cáo CSV", csv_buffer.getvalue().encode("utf-8-sig"), file_name=f"doanh-thu-{report_date.isoformat()}.csv", mime="text/csv")
             else:
                 st.info("Không có đơn hàng trong ngày đã chọn.")
         with tab_orders:
