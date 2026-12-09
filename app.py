@@ -200,7 +200,6 @@ elif page == "Lịch sử đơn hàng":
                         if item["drink"] in DRINKS:
                             st.session_state.cart.append(item.copy())
                     st.session_state.customer_name = order.get("customer", "")
-                    st.session_state.page_navigation = "Đặt món"
                     st.rerun()
 
 elif page == "Admin":
