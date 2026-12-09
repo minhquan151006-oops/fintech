@@ -150,6 +150,11 @@ def make_order(items, customer_name):
 menu = load_menu()
 orders = load_orders()
 
+# Reset cart on the next run, before quantity widgets are created.
+if st.session_state.pop("clear_cart_on_next_run", False):
+    for menu_item in menu:
+        st.session_state[f"quantity_{menu_item['id']}"] = 0
+
 if "customer_order_ids" not in st.session_state:
     st.session_state.customer_order_ids = []
 if "is_admin" not in st.session_state:
@@ -204,7 +209,10 @@ if page == "Đặt món":
         st.info("Chọn số lượng món ở phía trên để tạo đơn hàng.")
     else:
         st.write(f"**Tạm tính: {money(total)}**")
-        customer_name = st.text_input("Tên khách hàng (không bắt buộc)")
+        customer_name = st.text_input(
+            "Tên khách hàng (không bắt buộc)",
+            value=st.session_state.get("repeat_customer_name", ""),
+        )
         with st.form("place_order_form"):
             st.caption("Nhấn nút bên dưới để lưu đơn hàng vào hệ thống.")
             place_order = st.form_submit_button("🍚 Đặt hàng và lưu đơn", type="primary")
@@ -215,8 +223,8 @@ if page == "Đặt món":
                 atomic_save_json(ORDERS_FILE, orders)
                 st.session_state.customer_order_ids.append(order["order_id"])
                 st.session_state.last_order = order
-                for item in menu:
-                    st.session_state[f"quantity_{item['id']}"] = 0
+                st.session_state["clear_cart_on_next_run"] = True
+                st.session_state["repeat_customer_name"] = ""
                 st.success(f"Đặt hàng thành công! Mã đơn của bạn: {order['order_id']}")
                 st.download_button(
                     "⬇️ Tải hóa đơn (.txt)",
