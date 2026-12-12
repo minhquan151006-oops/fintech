@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 import hmac
 import json
+import re
 import os
 
 import streamlit as st
@@ -55,8 +56,82 @@ def load_menu():
 def vnd(amount):
     return f"{int(amount):,}".replace(",", ".") + " ₫"
 
+def normalize_phone(phone):
+    digits = re.sub(r"\D", "", str(phone or ""))
+    return digits if 9 <= len(digits) <= 15 else ""
 
-def make_receipt_html(items, order_id, created_at, total, customer):
+
+def loyalty_balance(phone, order_records):
+    if not phone:
+        return 0
+    balance = 0
+    for record in order_records:
+        if normalize_phone(record.get("customer_phone", "")) == phone:
+            balance += int(record.get("points_earned", 0) or 0)
+            balance -= int(record.get("points_redeemed", 0) or 0)
+    return max(balance, 0)
+
+
+def find_customer_orders(customer_name, customer_phone, order_records):
+    matches = []
+    name_key = str(customer_name or "").strip().casefold()
+    for record in order_records:
+        saved_phone = normalize_phone(record.get("customer_phone", ""))
+        saved_name = str(record.get("customer", "")).strip().casefold()
+        if customer_phone:
+            if saved_phone == customer_phone or (not saved_phone and name_key and saved_name == name_key):
+                matches.append(record)
+        elif name_key and saved_name == name_key:
+            matches.append(record)
+    return matches
+
+
+def make_smart_profile(customer_orders):
+    drink_counts = {}
+    size_counts = {}
+    sugar_total = 0
+    ice_total = 0
+    preference_units = 0
+    topping_counts = {}
+    for order in customer_orders:
+        for item in order.get("items", []):
+            drink = item.get("drink")
+            quantity = int(item.get("quantity", 1) or 1)
+            if drink:
+                drink_counts[drink] = drink_counts.get(drink, 0) + quantity
+            size = item.get("size", "M")
+            size_counts[size] = size_counts.get(size, 0) + quantity
+            sugar_total += int(item.get("sugar", 50) or 0) * quantity
+            ice_total += int(item.get("ice", 50) or 0) * quantity
+            preference_units += quantity
+            for topping in item.get("toppings", []):
+                topping_counts[topping] = topping_counts.get(topping, 0) + quantity
+    preferred_size = max(size_counts, key=size_counts.get) if size_counts else "M"
+    average_sugar = round((sugar_total / preference_units) / 25) * 25 if preference_units else 50
+    average_ice = round((ice_total / preference_units) / 25) * 25 if preference_units else 50
+    favorite_toppings = sorted(topping_counts, key=topping_counts.get, reverse=True)[:2]
+    favorites = sorted(drink_counts, key=drink_counts.get, reverse=True)
+    return {
+        "drink_counts": drink_counts,
+        "favorites": favorites,
+        "preferred_size": preferred_size if preferred_size in ("S", "M", "L") else "M",
+        "sugar": max(0, min(100, int(average_sugar))),
+        "ice": max(0, min(100, int(average_ice))),
+        "toppings": favorite_toppings,
+    }
+
+
+def popular_drinks(order_records, available_drinks):
+    counts = {}
+    for order in order_records:
+        for item in order.get("items", []):
+            drink = item.get("drink")
+            if drink in available_drinks:
+                counts[drink] = counts.get(drink, 0) + int(item.get("quantity", 1) or 1)
+    return sorted(counts, key=counts.get, reverse=True)
+
+
+def make_receipt_html(items, order_id, created_at, total, customer, customer_phone='', subtotal=None, discount=0, points_redeemed=0, points_earned=0):
     rows = "".join(
         "<tr>"
         f"<td>{escape(item['drink'])}<br><small>Size {escape(item['size'])} · Đường {item['sugar']}% · Đá {item['ice']}%</small>"
@@ -69,9 +144,10 @@ def make_receipt_html(items, order_id, created_at, total, customer):
 h1 {{text-align:center;font-size:19px}} table {{width:100%;border-collapse:collapse;font-size:12px}} th,td {{border-bottom:1px dashed #888;padding:5px 2px;vertical-align:top}}
 .num {{text-align:right;white-space:nowrap}} .total {{text-align:right;font-size:17px;font-weight:bold}} .center {{text-align:center}}</style></head>
 <body><h1>🧋 MILK TEA</h1><p class="center">Cảm ơn quý khách!</p>
-<p>Khách hàng: {escape(customer)}<br>Mã đơn: {escape(order_id)}<br>Thời gian: {escape(created_at)}</p>
+<p>Khách hàng: {escape(customer)}<br>Điện thoại thành viên: {escape(customer_phone or "Không đăng ký")}<br>Mã đơn: {escape(order_id)}<br>Thời gian: {escape(created_at)}</p>
 <table><thead><tr><th>Món</th><th class="num">SL</th><th class="num">ĐG</th><th class="num">T.Tiền</th></tr></thead><tbody>{rows}</tbody></table>
-<p class="total">TỔNG: {vnd(total)}</p><p class="center">Hẹn gặp lại quý khách ❤️</p></body></html>"""
+<p>Tạm tính: {vnd(subtotal if subtotal is not None else total)}<br>Ưu đãi điểm thưởng: -{vnd(discount)}<br>Điểm đã sử dụng: {int(points_redeemed)}<br>Điểm tích lũy: +{int(points_earned)}</p>
+<p class="total">TỔNG THANH TOÁN: {vnd(total)}</p><p class="center">Hẹn gặp lại quý khách ❤️</p></body></html>"""
 
 
 menu_data = load_menu()
@@ -101,30 +177,72 @@ with st.sidebar:
     st.caption("Ảnh minh họa; quản trị viên có thể cập nhật URL ảnh trong trang Admin.")
 
 if page == "Đặt món":
-    customer = st.text_input("Tên khách hàng (dùng để cá nhân hóa gợi ý):", key="customer_name").strip()
-    customer_orders = [o for o in orders if customer and o.get("customer", "").casefold() == customer.casefold()]
+    customer = st.text_input("Tên khách hàng:", key="customer_name").strip()
+    phone_input = st.text_input(
+        "Số điện thoại thành viên (không bắt buộc):",
+        key="customer_phone_input",
+        help="Dùng cùng số điện thoại ở các lần mua để tích lũy điểm và nhận gợi ý cá nhân hóa.",
+    )
+    normalized_phone = normalize_phone(phone_input)
+    if phone_input.strip() and not normalized_phone:
+        st.warning("Số điện thoại hợp lệ nên có từ 9 đến 15 chữ số. Bạn có thể xóa trường này để đặt hàng không đăng ký thành viên.")
+
+    customer_orders = find_customer_orders(customer, normalized_phone, orders)
     if customer_orders:
-        counts = {}
-        for order in customer_orders:
-            for item in order.get("items", []):
-                counts[item["drink"]] = counts.get(item["drink"], 0) + int(item.get("quantity", 1))
-        favorites = sorted(counts, key=counts.get, reverse=True)
-        suggestions = [name for name in favorites if name in DRINKS][:3]
-        st.subheader("💡 Gợi ý dành riêng cho bạn")
-        st.caption("Dựa trên các món bạn đã đặt trước đây. Nếu chưa có lịch sử, hãy đặt đơn đầu tiên để bắt đầu cá nhân hóa.")
+        profile = make_smart_profile(customer_orders)
+        st.subheader("✨ Gợi ý thông minh dành riêng cho bạn")
+        st.caption(
+            f"Dựa trên {len(customer_orders)} đơn hàng của bạn: size thường chọn **{profile['preferred_size']}**, "
+            f"đường khoảng **{profile['sugar']}%**, đá khoảng **{profile['ice']}%**."
+        )
+        if profile["toppings"]:
+            st.caption("Topping yêu thích: " + ", ".join(profile["toppings"]))
+        suggestions = [name for name in profile["favorites"] if name in DRINKS][:3]
         if suggestions:
             cols = st.columns(len(suggestions))
             for idx, name in enumerate(suggestions):
                 with cols[idx]:
                     st.markdown(f"**{name}**")
-                    st.caption(f"Đã đặt {counts[name]} ly")
-                    if st.button("Thêm size M", key=f"recommend_{idx}_{name}"):
-                        price = int(DRINKS[name]["prices"]["M"])
-                        st.session_state.cart.append({"drink": name, "size": "M", "toppings": [], "sugar": 50, "ice": 50, "quantity": 1, "unit_price": price, "line_total": price})
+                    st.caption(f"Bạn đã đặt {profile['drink_counts'][name]} ly")
+                    if st.button("Đặt theo khẩu vị của tôi", key=f"smart_recommend_{idx}_{name}"):
+                        size_choice = profile["preferred_size"] if profile["preferred_size"] in DRINKS[name]["prices"] else "M"
+                        toppings_choice = [t for t in profile["toppings"] if t in TOPPINGS]
+                        unit_price = int(DRINKS[name]["prices"][size_choice]) + sum(int(TOPPINGS[t]) for t in toppings_choice)
+                        st.session_state.cart.append({
+                            "drink": name, "size": size_choice, "toppings": toppings_choice,
+                            "sugar": profile["sugar"], "ice": profile["ice"],
+                            "quantity": 1, "unit_price": unit_price, "line_total": unit_price,
+                        })
                         st.rerun()
     else:
-        st.info("Nhập tên khách hàng để xem gợi ý từ lịch sử mua hàng. Khách hàng mới sẽ nhận gợi ý sau đơn đầu tiên.")
+        best_sellers = popular_drinks(orders, DRINKS)
+        if best_sellers:
+            st.subheader("⭐ Gợi ý từ những món được đặt nhiều")
+            st.caption("Khách hàng mới có thể bắt đầu với các món được đặt nhiều trong lịch sử đơn hàng.")
+            suggestions = best_sellers[:3]
+        else:
+            st.subheader("🧋 Khám phá menu")
+            st.caption("Chưa có đủ lịch sử để cá nhân hóa. Đây là một vài lựa chọn để bạn bắt đầu.")
+            suggestions = sorted(DRINKS, key=lambda name: int(DRINKS[name]["prices"].get("M", 0)))[:3]
+        if suggestions:
+            cols = st.columns(len(suggestions))
+            for idx, name in enumerate(suggestions):
+                with cols[idx]:
+                    st.markdown(f"**{name}**")
+                    if name in DRINKS:
+                        st.caption(f"Size M: {vnd(DRINKS[name]['prices']['M'])}")
+                        if st.button("Thêm gợi ý", key=f"popular_recommend_{idx}_{name}"):
+                            price = int(DRINKS[name]["prices"]["M"])
+                            st.session_state.cart.append({
+                                "drink": name, "size": "M", "toppings": [],
+                                "sugar": 50, "ice": 50, "quantity": 1,
+                                "unit_price": price, "line_total": price,
+                            })
+                            st.rerun()
 
+    if normalized_phone:
+        points_balance = loyalty_balance(normalized_phone, orders)
+        st.info(f"🎁 Điểm thành viên hiện có: **{points_balance:,} điểm** · 100 điểm đổi 10.000 ₫ khi thanh toán.")
     left, right = st.columns([1, 1])
     with left:
         st.subheader("Tạo món")
@@ -153,7 +271,7 @@ if page == "Đặt món":
                 topping_text = ", ".join(item["toppings"]) if item["toppings"] else "Không"
                 st.write(f"**{index}. {item['drink']} – size {item['size']} × {item['quantity']}**  \nĐường {item['sugar']}% · Đá {item['ice']}% · Topping: {topping_text}  \n{vnd(item['line_total'])}")
             total = sum(item["line_total"] for item in st.session_state.cart)
-            st.metric("TỔNG CỘNG", vnd(total))
+            st.metric("TẠM TÍNH", vnd(total))
             remove_index = st.selectbox("Chọn món cần xóa:", list(range(len(st.session_state.cart))), format_func=lambda i: f"{i + 1}. {st.session_state.cart[i]['drink']} – size {st.session_state.cart[i]['size']}", key="remove_item_index")
             c1, c2 = st.columns(2)
             if c1.button("Xóa món đã chọn", use_container_width=True):
@@ -165,24 +283,83 @@ if page == "Đặt món":
 
     if st.session_state.cart:
         st.divider()
-        total = sum(item["line_total"] for item in st.session_state.cart)
-        if st.button("✅ Xác nhận đặt hàng và lưu đơn", type="primary", use_container_width=True, disabled=not customer):
+        subtotal = sum(item["line_total"] for item in st.session_state.cart)
+        available_points = loyalty_balance(normalized_phone, orders) if normalized_phone else 0
+        redeem_points = 0
+        use_points = st.checkbox(
+            "Sử dụng điểm thưởng cho đơn hàng này",
+            disabled=not normalized_phone or available_points < 100,
+        )
+        max_redeem_points = min((available_points // 100) * 100, (subtotal // 10000) * 100)
+        if use_points:
+            if max_redeem_points >= 100:
+                point_options = list(range(0, max_redeem_points + 1, 100))
+                redeem_points = st.selectbox(
+                    "Số điểm muốn đổi",
+                    point_options,
+                    format_func=lambda pts: f"{pts:,} điểm · giảm {vnd((pts // 100) * 10000)}",
+                )
+            else:
+                st.caption("Đơn hàng cần tối thiểu 10.000 ₫ và tài khoản cần ít nhất 100 điểm để đổi.")
+        discount = min((int(redeem_points) // 100) * 10000, subtotal)
+        payable_total = subtotal - discount
+        points_earned_preview = payable_total // 10000 if normalized_phone else 0
+        preview1, preview2, preview3 = st.columns(3)
+        preview1.metric("Tạm tính", vnd(subtotal))
+        preview2.metric("Giảm từ điểm", f"-{vnd(discount)}")
+        preview3.metric("Cần thanh toán", vnd(payable_total))
+        if normalized_phone:
+            st.caption(f"Đơn hàng này dự kiến tích thêm **{points_earned_preview:,} điểm** sau khi thanh toán.")
+        if st.button(
+            "✅ Xác nhận đặt hàng và lưu đơn",
+            type="primary",
+            use_container_width=True,
+            disabled=not customer.strip() or (phone_input.strip() and not normalized_phone),
+        ):
             created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             order_id = uuid4().hex[:8].upper()
-            order = {"order_id": order_id, "created_at": created_at, "date": date.today().isoformat(), "customer": customer, "items": st.session_state.cart.copy(), "total": total}
-            orders.append(order)
-            write_json(ORDERS_FILE, orders)
-            st.session_state.customer_order_ids.append(order_id)
-            st.session_state.last_receipt = make_receipt_html(order["items"], order_id, created_at, total, customer)
-            st.session_state.last_order_id = order_id
-            st.session_state.cart = []
-            st.success(f"Đặt hàng thành công! Mã đơn: {order_id}")
-            st.download_button("⬇️ Tải hóa đơn HTML để in", st.session_state.last_receipt.encode("utf-8"), file_name=f"hoa-don-{order_id}.html", mime="text/html")
-        if not customer:
-            st.caption("Nhập tên khách hàng để có thể xác nhận và lưu đơn.")
+            order = {
+                "order_id": order_id,
+                "created_at": created_at,
+                "date": date.today().isoformat(),
+                "customer": customer,
+                "customer_phone": normalized_phone,
+                "items": st.session_state.cart.copy(),
+                "subtotal": subtotal,
+                "loyalty_discount": discount,
+                "points_redeemed": int(redeem_points),
+                "points_earned": int(points_earned_preview),
+                "total": payable_total,
+            }
+            try:
+                orders.append(order)
+                write_json(ORDERS_FILE, orders)
+                st.session_state.customer_order_ids.append(order_id)
+                st.session_state.last_receipt = make_receipt_html(
+                    order["items"], order_id, created_at, payable_total, customer,
+                    normalized_phone, subtotal, discount, int(redeem_points), int(points_earned_preview),
+                )
+                st.session_state.last_order_id = order_id
+                st.session_state.cart = []
+                st.success(f"Đặt hàng thành công! Mã đơn: {order_id}. Bạn được cộng {points_earned_preview:,} điểm.")
+                st.download_button(
+                    "⬇️ Tải hóa đơn HTML để in",
+                    st.session_state.last_receipt.encode("utf-8"),
+                    file_name=f"hoa-don-{order_id}.html",
+                    mime="text/html",
+                )
+            except OSError as exc:
+                st.error(f"Không thể lưu đơn hàng: {exc}")
+        if not customer.strip():
+            st.caption("Nhập tên khách hàng để xác nhận và lưu đơn.")
 
     if "last_receipt" in st.session_state and not st.session_state.cart:
-        st.download_button("⬇️ Tải lại hóa đơn gần nhất", st.session_state.last_receipt.encode("utf-8"), file_name=f"hoa-don-{st.session_state.last_order_id}.html", mime="text/html")
+        st.download_button(
+            "⬇️ Tải lại hóa đơn gần nhất",
+            st.session_state.last_receipt.encode("utf-8"),
+            file_name=f"hoa-don-{st.session_state.last_order_id}.html",
+            mime="text/html",
+        )
 
 elif page == "Lịch sử đơn hàng":
     st.header("📜 Lịch sử đơn hàng")
@@ -193,6 +370,7 @@ elif page == "Lịch sử đơn hàng":
         for order in reversed(visible_orders):
             with st.expander(f"{order['created_at']} · {order['order_id']} · {vnd(order['total'])}"):
                 st.write(f"Khách hàng: {order.get('customer', '')}")
+                st.write(f"Điện thoại thành viên: {order.get('customer_phone') or 'Không đăng ký'}")
                 for item in order["items"]:
                     st.write(f"- {item['drink']} size {item['size']} × {item['quantity']} — {vnd(item['line_total'])}")
                 if st.button("Mua lại đơn này", key=f"repeat_{order['order_id']}"):
@@ -200,6 +378,7 @@ elif page == "Lịch sử đơn hàng":
                         if item["drink"] in DRINKS:
                             st.session_state.cart.append(item.copy())
                     st.session_state.customer_name = order.get("customer", "")
+                    st.session_state.customer_phone_input = order.get("customer_phone", "")
                     st.rerun()
 
 elif page == "Admin":
