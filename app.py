@@ -392,42 +392,201 @@ elif page == "Lịch sử đơn hàng":
                     st.rerun()
 
 elif page == "Admin":
-    st.header("🔐 Trang quản trị")
+    st.header("🔐 Trung tâm quản trị")
     admin_password = get_secret("ADMIN_PASSWORD")
     if not admin_password:
         st.error(
             "Chưa cấu hình mật khẩu quản trị. Hãy thêm ADMIN_PASSWORD vào "
             ".streamlit/secrets.toml hoặc Secrets của Streamlit Cloud."
         )
+        st.code('ADMIN_PASSWORD = "YourStrongPasswordHere"', language="toml")
     elif not st.session_state.is_admin:
+        st.write("Đăng nhập để quản lý thực đơn, xem doanh thu và phân tích hoạt động kinh doanh.")
         with st.form("admin_login"):
             password_input = st.text_input("Mật khẩu quản trị", type="password")
-            login_clicked = st.form_submit_button("Đăng nhập")
+            login_clicked = st.form_submit_button("🔓 Đăng nhập", type="primary")
         if login_clicked:
             if hmac.compare_digest(password_input, admin_password):
                 st.session_state.is_admin = True
                 st.rerun()
             else:
-                st.error("Mật khẩu không đúng.")
+                st.error("Mật khẩu không đúng. Vui lòng thử lại.")
     else:
         top_col, logout_col = st.columns([4, 1])
-        top_col.success("Đã đăng nhập với quyền quản trị.")
-        if logout_col.button("Đăng xuất"):
+        top_col.success("Đã xác thực — quyền quản trị đang hoạt động.")
+        if logout_col.button("Đăng xuất", use_container_width=True):
             st.session_state.is_admin = False
             st.rerun()
 
-        admin_tab_menu, admin_tab_report, admin_tab_orders = st.tabs(
-            ["Quản lý thực đơn", "Báo cáo doanh thu", "Toàn bộ đơn hàng"]
+        dashboard_tab, menu_tab, orders_tab = st.tabs(
+            ["📊 Tổng quan & phân tích", "🍽️ Quản lý thực đơn", "🧾 Đơn hàng & khách hàng"]
         )
 
-        with admin_tab_menu:
-            st.subheader("Thêm món mới")
+        with dashboard_tab:
+            st.subheader("Phân tích doanh thu và hiệu quả bán hàng")
+            date_col1, date_col2 = st.columns(2)
+            with date_col1:
+                start_date = st.date_input(
+                    "Từ ngày",
+                    value=date.today() - timedelta(days=29),
+                    max_value=date.today(),
+                    key="analytics_start_date",
+                )
+            with date_col2:
+                end_date = st.date_input(
+                    "Đến ngày",
+                    value=date.today(),
+                    max_value=date.today(),
+                    key="analytics_end_date",
+                )
+            if end_date < start_date:
+                st.warning("Ngày kết thúc sớm hơn ngày bắt đầu. Hệ thống sẽ đảo lại khoảng thời gian.")
+                start_date, end_date = end_date, start_date
+
+            all_orders = load_orders()
+            period_orders = [
+                order for order in all_orders
+                if order_date(order) is not None
+                and start_date <= order_date(order) <= end_date
+            ]
+            order_count = len(period_orders)
+            revenue = sum(int(order.get("total", 0) or 0) for order in period_orders)
+            subtotal_revenue = sum(
+                int(order.get("subtotal", order.get("total", 0)) or 0)
+                for order in period_orders
+            )
+            discounts = sum(int(order.get("loyalty_discount", 0) or 0) for order in period_orders)
+            average_order = revenue / order_count if order_count else 0
+            member_phones = {
+                normalize_phone(order.get("customer_phone", ""))
+                for order in period_orders
+                if normalize_phone(order.get("customer_phone", ""))
+            }
+            points_earned = sum(int(order.get("points_earned", 0) or 0) for order in period_orders)
+            points_redeemed = sum(int(order.get("points_redeemed", 0) or 0) for order in period_orders)
+
+            kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+            kpi1.metric("Doanh thu thực nhận", money(revenue))
+            kpi2.metric("Số đơn hàng", f"{order_count:,}")
+            kpi3.metric("Giá trị đơn trung bình", money(average_order))
+            kpi4.metric("Khách thành viên", f"{len(member_phones):,}")
+            kpi5, kpi6, kpi7 = st.columns(3)
+            kpi5.metric("Giảm giá điểm thưởng", money(discounts))
+            kpi6.metric("Điểm đã phát hành", f"{points_earned:,}")
+            kpi7.metric("Điểm đã sử dụng", f"{points_redeemed:,}")
+
+            st.divider()
+            st.markdown("**Xu hướng doanh thu theo ngày**")
+            daily_revenue = {}
+            for order in period_orders:
+                day = order_date(order)
+                daily_revenue[day] = daily_revenue.get(day, 0) + int(order.get("total", 0) or 0)
+            date_range = pd.date_range(start=start_date, end=end_date, freq="D")
+            revenue_series = pd.Series(
+                [daily_revenue.get(day.date(), 0) for day in date_range],
+                index=date_range,
+                name="Doanh thu",
+                dtype="float64",
+            )
+            if order_count:
+                st.line_chart(revenue_series)
+            else:
+                st.info("Không có dữ liệu bán hàng trong khoảng thời gian đã chọn.")
+
+            st.divider()
+            st.markdown("**Món bán chạy và doanh thu theo món**")
+            item_stats = {}
+            category_stats = {}
+            for order in period_orders:
+                for sold_item in order.get("items", []):
+                    name = sold_item.get("name", "Món không tên")
+                    category = sold_item.get("category", "Khác")
+                    quantity = int(sold_item.get("quantity", 0) or 0)
+                    line_revenue = int(sold_item.get("price", 0) or 0) * quantity
+                    if name not in item_stats:
+                        item_stats[name] = {"Món": name, "Danh mục": category, "Số lượng": 0, "Doanh số trước giảm giá (VND)": 0}
+                    item_stats[name]["Số lượng"] += quantity
+                    item_stats[name]["Doanh số trước giảm giá (VND)"] += line_revenue
+                    category_stats[category] = category_stats.get(category, 0) + line_revenue
+
+            if item_stats:
+                ranked_items = sorted(
+                    item_stats.values(),
+                    key=lambda row: (row["Số lượng"], row["Doanh số trước giảm giá (VND)"]),
+                    reverse=True,
+                )
+                top_col, detail_col = st.columns([1, 1])
+                with top_col:
+                    st.markdown("**Top món theo số lượng bán**")
+                    top_chart_data = pd.DataFrame(
+                        {"Số lượng bán": [row["Số lượng"] for row in ranked_items[:10]]},
+                        index=[row["Món"] for row in ranked_items[:10]],
+                    )
+                    st.bar_chart(top_chart_data)
+                with detail_col:
+                    st.markdown("**Cơ cấu doanh số theo danh mục**")
+                    category_chart_data = pd.DataFrame(
+                        {"Doanh số (VND)": category_stats}
+                    ).sort_values("Doanh số (VND)", ascending=False)
+                    st.bar_chart(category_chart_data)
+                st.dataframe(ranked_items, use_container_width=True, hide_index=True)
+                st.caption("Doanh số theo món là tổng giá niêm yết × số lượng, trước khi phân bổ ưu đãi điểm thưởng ở cấp đơn hàng. Doanh thu thực nhận ở KPI đã trừ ưu đãi.")
+            else:
+                st.info("Chưa có sản phẩm nào được bán trong khoảng thời gian đã chọn.")
+
+            st.divider()
+            st.markdown("**Đơn hàng trong kỳ**")
+            if period_orders:
+                summary_rows = [
+                    {
+                        "Mã đơn": order.get("order_id", ""),
+                        "Ngày": order_date(order).isoformat() if order_date(order) else "",
+                        "Khách hàng": order.get("customer_name") or "Khách lẻ",
+                        "Điện thoại": order.get("customer_phone") or "",
+                        "Tạm tính (VND)": int(order.get("subtotal", order.get("total", 0)) or 0),
+                        "Giảm giá (VND)": int(order.get("loyalty_discount", 0) or 0),
+                        "Thực nhận (VND)": int(order.get("total", 0) or 0),
+                    }
+                    for order in sorted(period_orders, key=lambda item: item.get("created_at", ""))
+                ]
+                st.dataframe(summary_rows, use_container_width=True, hide_index=True)
+                csv_buffer = io.StringIO()
+                writer = csv.DictWriter(csv_buffer, fieldnames=list(summary_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(summary_rows)
+                st.download_button(
+                    "⬇️ Xuất báo cáo bán hàng (CSV)",
+                    data="\ufeff" + csv_buffer.getvalue(),
+                    file_name=f"phan-tich-ban-hang-{start_date.isoformat()}-den-{end_date.isoformat()}.csv",
+                    mime="text/csv; charset=utf-8",
+                )
+            else:
+                st.info("Không có đơn hàng để xuất báo cáo.")
+
+        with menu_tab:
+            st.subheader("Danh sách thực đơn hiện tại")
+            if menu:
+                menu_rows = [
+                    {
+                        "Tên món": item["name"],
+                        "Danh mục": item["category"],
+                        "Giá bán (VND)": int(item["price"]),
+                        "Từ khóa ảnh": item.get("image_query", ""),
+                    }
+                    for item in menu
+                ]
+                st.dataframe(menu_rows, use_container_width=True, hide_index=True)
+            else:
+                st.info("Thực đơn chưa có món nào.")
+
+            st.divider()
+            st.subheader("➕ Thêm món mới")
             with st.form("admin_add_menu"):
-                new_name = st.text_input("Tên món")
-                new_category = st.selectbox("Danh mục", ["Món ăn", "Đồ uống"])
+                new_name = st.text_input("Tên món mới")
+                new_category = st.selectbox("Danh mục món mới", ["Món ăn", "Đồ uống"])
                 new_price = st.number_input("Giá bán (VND)", min_value=1000, value=10000, step=1000)
-                new_image_query = st.text_input("Từ khóa ảnh", value="")
-                add_item = st.form_submit_button("➕ Thêm món")
+                new_image_query = st.text_input("Từ khóa tìm ảnh", value="")
+                add_item = st.form_submit_button("Thêm vào thực đơn", type="primary")
             if add_item:
                 if not new_name.strip():
                     st.error("Vui lòng nhập tên món.")
@@ -449,22 +608,22 @@ elif page == "Admin":
                         st.error(f"Không thể lưu menu: {exc}")
 
             st.divider()
-            st.subheader("Chỉnh sửa hoặc xóa món")
+            st.subheader("✏️ Chỉnh sửa tên món, danh mục và giá bán")
             if menu:
                 item_options = {f"{item['name']} · {item['id'][:8]}": item for item in menu}
-                selected_label = st.selectbox("Chọn món cần chỉnh sửa", list(item_options))
+                selected_label = st.selectbox("Chọn món cần chỉnh sửa", list(item_options), key="admin_edit_choice")
                 selected_item = item_options[selected_label]
                 with st.form("admin_edit_menu"):
                     edited_name = st.text_input("Tên món", value=selected_item["name"])
-                    category_options = ["Món ăn", "Đồ uống"]
+                    categories = ["Món ăn", "Đồ uống"]
+                    selected_category = selected_item.get("category", "Món ăn")
                     edited_category = st.selectbox(
                         "Danh mục",
-                        category_options,
-                        index=category_options.index(selected_item["category"])
-                        if selected_item["category"] in category_options else 0,
+                        categories,
+                        index=categories.index(selected_category) if selected_category in categories else 0,
                     )
                     edited_price = st.number_input(
-                        "Giá bán (VND)",
+                        "Giá bán mới (VND)",
                         min_value=0,
                         value=int(selected_item["price"]),
                         step=1000,
@@ -472,90 +631,128 @@ elif page == "Admin":
                     edited_image_query = st.text_input(
                         "Từ khóa ảnh", value=selected_item.get("image_query", "")
                     )
-                    delete_item = st.checkbox("Xóa món này khỏi thực đơn")
-                    save_item = st.form_submit_button("Lưu cập nhật")
+                    save_item = st.form_submit_button("💾 Lưu thay đổi")
                 if save_item:
-                    if delete_item:
-                        updated_menu = [item for item in menu if item["id"] != selected_item["id"]]
-                        atomic_save_json(MENU_FILE, updated_menu)
-                        st.success("Đã xóa món khỏi thực đơn.")
-                        st.rerun()
-                    elif not edited_name.strip():
+                    duplicate_name = any(
+                        item["id"] != selected_item["id"]
+                        and item["name"].casefold() == edited_name.strip().casefold()
+                        for item in menu
+                    )
+                    if not edited_name.strip():
                         st.error("Tên món không được để trống.")
+                    elif duplicate_name:
+                        st.error("Tên món mới bị trùng với một món khác.")
                     else:
+                        updated_menu = []
                         for item in menu:
                             if item["id"] == selected_item["id"]:
-                                item.update({
+                                updated_menu.append({
+                                    **item,
                                     "name": edited_name.strip(),
                                     "category": edited_category,
                                     "price": int(edited_price),
                                     "image_query": edited_image_query.strip() or edited_name.strip(),
                                 })
+                            else:
+                                updated_menu.append(item)
                         try:
-                            atomic_save_json(MENU_FILE, menu)
-                            st.success("Đã cập nhật món và giá bán.")
+                            atomic_save_json(MENU_FILE, updated_menu)
+                            st.success("Đã cập nhật thông tin và giá món.")
                             st.rerun()
                         except OSError as exc:
-                            st.error(f"Không thể lưu menu: {exc}")
-            else:
-                st.info("Thực đơn chưa có món nào.")
+                            st.error(f"Không thể lưu thay đổi: {exc}")
 
-        with admin_tab_report:
-            st.subheader("Báo cáo doanh thu theo ngày")
-            report_date = st.date_input("Chọn ngày báo cáo", value=date.today())
-            daily_orders = [
-                order for order in load_orders()
-                if order.get("order_date") == report_date.isoformat()
-            ]
-            daily_revenue = sum(int(order.get("total", 0)) for order in daily_orders)
-            metric1, metric2 = st.columns(2)
-            metric1.metric("Tổng doanh thu", money(daily_revenue))
-            metric2.metric("Số đơn hàng", len(daily_orders))
-            if daily_orders:
-                report_rows = [
-                    {
-                        "Mã đơn": order["order_id"],
-                        "Thời gian": order.get("created_at", ""),
-                        "Khách hàng": order.get("customer_name") or "Khách lẻ",
-                        "Số món": sum(int(item["quantity"]) for item in order["items"]),
-                        "Tổng tiền (VND)": int(order["total"]),
-                    }
-                    for order in sorted(
-                        daily_orders, key=lambda item: item.get("created_at", "")
-                    )
-                ]
-                st.dataframe(report_rows, use_container_width=True, hide_index=True)
-                csv_buffer = io.StringIO()
-                writer = csv.DictWriter(csv_buffer, fieldnames=list(report_rows[0].keys()))
-                writer.writeheader()
-                writer.writerows(report_rows)
-                st.download_button(
-                    "⬇️ Tải báo cáo ngày (CSV)",
-                    data="\ufeff" + csv_buffer.getvalue(),
-                    file_name=f"bao-cao-doanh-thu-{report_date.isoformat()}.csv",
-                    mime="text/csv; charset=utf-8",
-                )
-            else:
-                st.info("Không có đơn hàng nào trong ngày được chọn.")
+                with st.form("admin_delete_menu"):
+                    confirm_delete = st.checkbox(f"Tôi xác nhận xóa món: {selected_item['name']}")
+                    delete_item = st.form_submit_button("🗑️ Xóa món khỏi menu")
+                if delete_item:
+                    if not confirm_delete:
+                        st.warning("Hãy đánh dấu xác nhận trước khi xóa.")
+                    else:
+                        updated_menu = [item for item in menu if item["id"] != selected_item["id"]]
+                        try:
+                            atomic_save_json(MENU_FILE, updated_menu)
+                            st.success("Đã xóa món khỏi thực đơn. Lịch sử các đơn cũ vẫn được giữ nguyên.")
+                            st.rerun()
+                        except OSError as exc:
+                            st.error(f"Không thể xóa món: {exc}")
 
-        with admin_tab_orders:
-            st.subheader("Toàn bộ đơn hàng")
+        with orders_tab:
+            st.subheader("Tra cứu đơn hàng và khách hàng")
             all_orders = sorted(
                 load_orders(),
                 key=lambda order: order.get("created_at", ""),
                 reverse=True,
             )
-            if not all_orders:
-                st.info("Chưa có đơn hàng nào được lưu.")
+            search_text = st.text_input(
+                "Tìm theo mã đơn, tên khách hàng hoặc số điện thoại",
+                placeholder="Nhập từ khóa tìm kiếm",
+            ).strip().casefold()
+            filtered_orders = []
+            for order in all_orders:
+                searchable = " ".join([
+                    str(order.get("order_id", "")),
+                    str(order.get("customer_name", "")),
+                    str(order.get("customer_phone", "")),
+                ]).casefold()
+                if not search_text or search_text in searchable:
+                    filtered_orders.append(order)
+
+            if not filtered_orders:
+                st.info("Không tìm thấy đơn hàng phù hợp.")
             else:
-                for order in all_orders:
+                order_rows = [
+                    {
+                        "Mã đơn": order.get("order_id", ""),
+                        "Thời gian": order.get("created_at", ""),
+                        "Khách hàng": order.get("customer_name") or "Khách lẻ",
+                        "Điện thoại": order.get("customer_phone") or "",
+                        "Số lượng món": sum(int(item.get("quantity", 0)) for item in order.get("items", [])),
+                        "Điểm cộng": int(order.get("points_earned", 0) or 0),
+                        "Điểm dùng": int(order.get("points_redeemed", 0) or 0),
+                        "Thực nhận (VND)": int(order.get("total", 0) or 0),
+                    }
+                    for order in filtered_orders
+                ]
+                st.dataframe(order_rows, use_container_width=True, hide_index=True)
+                csv_buffer = io.StringIO()
+                writer = csv.DictWriter(csv_buffer, fieldnames=list(order_rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(order_rows)
+                st.download_button(
+                    "⬇️ Xuất danh sách đơn hàng (CSV)",
+                    data="\ufeff" + csv_buffer.getvalue(),
+                    file_name="danh-sach-don-hang.csv",
+                    mime="text/csv; charset=utf-8",
+                )
+
+                st.divider()
+                st.markdown("**Chi tiết từng đơn**")
+                for order in filtered_orders:
                     with st.expander(
-                        f"{order['order_id']} · {order.get('created_at', '')[:16]} · {money(order['total'])}"
+                        f"{order.get('order_id', '')} · {order.get('created_at', '')[:16]} · {money(order.get('total', 0))}"
                     ):
-                        st.write(f"Khách: {order.get('customer_name') or 'Khách lẻ'}")
-                        for item in order["items"]:
-                            st.write(f"- {item['name']} × {item['quantity']} — {money(item['price'])}")
-                        st.write(f"**Tổng cộng: {money(order['total'])}**")
+                        st.write(f"Khách hàng: {order.get('customer_name') or 'Khách lẻ'}")
+                        st.write(f"Điện thoại: {order.get('customer_phone') or 'Không đăng ký thành viên'}")
+                        for item in order.get("items", []):
+                            st.write(
+                                f"- {item.get('name', 'Món')} × {item.get('quantity', 0)} "
+                                f"— {money(item.get('price', 0))}/món"
+                            )
+                        st.write(f"Tạm tính: {money(order.get('subtotal', order.get('total', 0)))}")
+                        st.write(f"Ưu đãi điểm thưởng: -{money(order.get('loyalty_discount', 0))}")
+                        st.write(f"**Thực nhận: {money(order.get('total', 0))}**")
+                        st.caption(
+                            f"Điểm cộng: {int(order.get('points_earned', 0) or 0):,} · "
+                            f"Điểm đã dùng: {int(order.get('points_redeemed', 0) or 0):,}"
+                        )
+                        st.download_button(
+                            "Tải hóa đơn",
+                            data=receipt_text(order),
+                            file_name=f"hoa-don-{order.get('order_id', 'order')}.txt",
+                            mime="text/plain; charset=utf-8",
+                            key=f"admin_receipt_{order.get('order_id', 'order')}",
+                        )
 
 st.caption(
     "Dữ liệu menu được lưu trong menu.json; đơn hàng được lưu trong orders.json. "
