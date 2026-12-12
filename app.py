@@ -3,6 +3,7 @@ import hmac
 import io
 import json
 import re
+import pandas as pd
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
