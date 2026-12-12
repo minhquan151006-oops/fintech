@@ -2,9 +2,11 @@ import csv
 import hmac
 import io
 import json
+import re
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
@@ -112,6 +114,7 @@ def receipt_text(order):
         f"Mã đơn: {order['order_id']}",
         f"Thời gian: {order['created_at']}",
         f"Khách hàng: {order.get('customer_name') or 'Khách lẻ'}",
+        f"Điện thoại thành viên: {order.get('customer_phone') or 'Không đăng ký'}",
         "-" * 48,
         f"{'Món':25} {'SL':>4} {'Đơn giá':>10} {'Thành tiền':>12}",
         "-" * 48,
@@ -122,28 +125,76 @@ def receipt_text(order):
             f"{item['name'][:25]:25} {item['quantity']:>4} "
             f"{int(item['price']):>10,} {line_total:>12,}"
         )
-    lines.extend(["-" * 48, f"TỔNG CỘNG: {money(order['total'])}", "Cảm ơn quý khách!"])
+    subtotal = int(order.get("subtotal", order.get("total", 0)))
+    discount = int(order.get("loyalty_discount", 0))
+    lines.extend([
+        "-" * 48,
+        f"Tạm tính: {money(subtotal)}",
+        f"Ưu đãi điểm thưởng: -{money(discount)}",
+        f"ĐIỂM ĐÃ DÙNG: {int(order.get('points_redeemed', 0))}",
+        f"TỔNG THANH TOÁN: {money(order['total'])}",
+        f"Điểm tích lũy: +{int(order.get('points_earned', 0))}",
+        "Cảm ơn quý khách!",
+    ])
     return "\n".join(lines)
 
 
-def make_order(items, customer_name):
+def normalize_phone(phone):
+    digits = re.sub(r"\D", "", str(phone or ""))
+    return digits if 9 <= len(digits) <= 15 else ""
+
+
+def loyalty_balance(phone, order_records):
+    if not phone:
+        return 0
+    balance = 0
+    for record in order_records:
+        if normalize_phone(record.get("customer_phone", "")) == phone:
+            balance += int(record.get("points_earned", 0) or 0)
+            balance -= int(record.get("points_redeemed", 0) or 0)
+    return max(balance, 0)
+
+
+def order_date(order):
+    raw_date = order.get("order_date")
+    try:
+        if raw_date:
+            return date.fromisoformat(str(raw_date)[:10])
+        return datetime.fromisoformat(order.get("created_at", "")).date()
+    except (TypeError, ValueError):
+        return None
+
+
+def make_order(items, customer_name, customer_phone="", redeemed_points=0):
     now = datetime.now().astimezone()
     order_items = [
         {
             "item_id": item["id"],
             "name": item["name"],
+            "category": item.get("category", "Khác"),
             "price": int(item["price"]),
             "quantity": int(quantity),
         }
         for item, quantity in items
     ]
+    subtotal = sum(item["price"] * item["quantity"] for item in order_items)
+    points_redeemed = max(int(redeemed_points), 0)
+    loyalty_discount = (points_redeemed // 100) * 10000
+    loyalty_discount = min(loyalty_discount, subtotal)
+    total = subtotal - loyalty_discount
+    points_earned = total // 10000 if customer_phone else 0
     return {
         "order_id": uuid.uuid4().hex[:10].upper(),
         "created_at": now.isoformat(timespec="seconds"),
         "order_date": now.date().isoformat(),
         "customer_name": customer_name.strip(),
+        "customer_phone": customer_phone,
         "items": order_items,
-        "total": sum(item["price"] * item["quantity"] for item in order_items),
+        "subtotal": subtotal,
+        "loyalty_discount": loyalty_discount,
+        "points_redeemed": points_redeemed,
+        "points_earned": points_earned,
+        "total": total,
     }
 
 
@@ -213,28 +264,73 @@ if page == "Đặt món":
             "Tên khách hàng (không bắt buộc)",
             value=st.session_state.get("repeat_customer_name", ""),
         )
+        customer_phone_input = st.text_input(
+            "Số điện thoại thành viên (không bắt buộc)",
+            value=st.session_state.get("repeat_customer_phone", ""),
+            help="Dùng số điện thoại để tích lũy và tra cứu điểm thưởng.",
+        )
+        normalized_phone = normalize_phone(customer_phone_input)
+        if customer_phone_input.strip() and not normalized_phone:
+            st.warning("Số điện thoại nên có từ 9 đến 15 chữ số. Bạn vẫn có thể đặt hàng mà không đăng ký thành viên.")
+        available_points = loyalty_balance(normalized_phone, orders) if normalized_phone else 0
+        if normalized_phone:
+            st.info(f"🎁 Tài khoản thành viên hiện có **{available_points:,} điểm**. Tích 1 điểm cho mỗi 10.000 VND thanh toán; 100 điểm đổi 10.000 VND.")
+        redeem_points = 0
+        use_points = st.checkbox("Sử dụng điểm thưởng cho đơn hàng này", disabled=not normalized_phone)
+        max_redeem_points = min((available_points // 100) * 100, (total // 10000) * 100)
+        if use_points:
+            if max_redeem_points >= 100:
+                redeem_options = list(range(0, max_redeem_points + 1, 100))
+                redeem_points = st.selectbox(
+                    "Số điểm muốn sử dụng",
+                    redeem_options,
+                    format_func=lambda points: f"{points:,} điểm · giảm {money((points // 100) * 10000)}",
+                )
+            else:
+                st.caption("Bạn cần ít nhất 100 điểm và đơn hàng từ 10.000 VND để đổi ưu đãi.")
+        discount_preview = (int(redeem_points) // 100) * 10000
+        payable_preview = total - discount_preview
+        points_preview = payable_preview // 10000 if normalized_phone else 0
+        preview_col1, preview_col2, preview_col3 = st.columns(3)
+        preview_col1.metric("Tạm tính", money(total))
+        preview_col2.metric("Giảm từ điểm", f"-{money(discount_preview)}")
+        preview_col3.metric("Cần thanh toán", money(payable_preview))
+        if normalized_phone:
+            st.caption(f"Đơn hàng này dự kiến tích thêm **{points_preview:,} điểm** sau khi thanh toán.")
         with st.form("place_order_form"):
-            st.caption("Nhấn nút bên dưới để lưu đơn hàng vào hệ thống.")
+            st.caption("Kiểm tra thông tin rồi nhấn nút bên dưới để lưu đơn hàng.")
             place_order = st.form_submit_button("🍚 Đặt hàng và lưu đơn", type="primary")
         if place_order:
-            order = make_order(selected_items, customer_name)
-            try:
-                orders.append(order)
-                atomic_save_json(ORDERS_FILE, orders)
-                st.session_state.customer_order_ids.append(order["order_id"])
-                st.session_state.last_order = order
-                st.session_state["clear_cart_on_next_run"] = True
-                st.session_state["repeat_customer_name"] = ""
-                st.success(f"Đặt hàng thành công! Mã đơn của bạn: {order['order_id']}")
-                st.download_button(
-                    "⬇️ Tải hóa đơn (.txt)",
-                    data=receipt_text(order),
-                    file_name=f"hoa-don-{order['order_id']}.txt",
-                    mime="text/plain; charset=utf-8",
-                    key=f"receipt_{order['order_id']}",
+            if customer_phone_input.strip() and not normalized_phone:
+                st.error("Vui lòng kiểm tra số điện thoại hoặc xóa trường này để đặt hàng không cần tích điểm.")
+            else:
+                order = make_order(
+                    selected_items,
+                    customer_name,
+                    normalized_phone,
+                    int(redeem_points),
                 )
-            except OSError as exc:
-                st.error(f"Không thể lưu đơn hàng: {exc}")
+                try:
+                    orders.append(order)
+                    atomic_save_json(ORDERS_FILE, orders)
+                    st.session_state.customer_order_ids.append(order["order_id"])
+                    st.session_state.last_order = order
+                    st.session_state["clear_cart_on_next_run"] = True
+                    st.session_state["repeat_customer_name"] = ""
+                    st.session_state["repeat_customer_phone"] = ""
+                    success_text = f"Đặt hàng thành công! Mã đơn: {order['order_id']}."
+                    if order["points_earned"]:
+                        success_text += f" Bạn được cộng {order['points_earned']:,} điểm."
+                    st.success(success_text)
+                    st.download_button(
+                        "⬇️ Tải hóa đơn (.txt)",
+                        data=receipt_text(order),
+                        file_name=f"hoa-don-{order['order_id']}.txt",
+                        mime="text/plain; charset=utf-8",
+                        key=f"receipt_{order['order_id']}",
+                    )
+                except OSError as exc:
+                    st.error(f"Không thể lưu đơn hàng: {exc}")
 
     if "last_order" in st.session_state and not selected_items:
         last_order = st.session_state.last_order
@@ -273,6 +369,8 @@ elif page == "Lịch sử đơn hàng":
                         f"({money(item['price'])}/món)"
                     )
                 st.write(f"**Tổng cộng: {money(order['total'])}**")
+                if order.get("points_earned") or order.get("points_redeemed"):
+                    st.caption(f"Điểm tích lũy: +{int(order.get('points_earned', 0)):,} · Điểm đã dùng: {int(order.get('points_redeemed', 0)):,}")
                 col_receipt, col_repeat = st.columns(2)
                 col_receipt.download_button(
                     "Tải hóa đơn",
@@ -288,6 +386,7 @@ elif page == "Lịch sử đơn hàng":
                         if any(m["id"] == ordered_item["item_id"] for m in menu):
                             st.session_state[f"quantity_{ordered_item['item_id']}"] = int(ordered_item["quantity"])
                     st.session_state.repeat_customer_name = order.get("customer_name", "")
+                    st.session_state.repeat_customer_phone = order.get("customer_phone", "")
                     st.session_state.last_repeated_order = order["order_id"]
                     st.success("Đã đưa món từ đơn cũ vào giỏ. Chuyển sang Đặt món để xác nhận.")
                     st.rerun()
