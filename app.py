@@ -756,7 +756,10 @@ elif page == "Admin":
                         )
 
 st.caption(
-    "Dữ liệu menu được lưu trong menu.json; đơn hàng được lưu trong orders.json. "
-    "Nếu triển khai trên môi trường có hệ thống tệp tạm thời, hãy dùng cơ sở dữ liệu "
-    "hoặc ổ lưu trữ bền vững để tránh mất dữ liệu khi khởi động lại."
+    "Điểm thành viên: 1 điểm cho mỗi 10.000 VND thanh toán; 100 điểm đổi 10.000 VND. "
+    "Bản demo tra cứu điểm bằng số điện thoại nhưng chưa có xác minh OTP; cần bổ sung "
+    "xác thực khách hàng trước khi dùng trong hoạt động kinh doanh thực tế. "
+    "Dữ liệu menu được lưu trong menu.json và đơn hàng/điểm thưởng trong orders.json. "
+    "Trên máy chủ có hệ thống tệp tạm thời hoặc có nhiều khách đặt cùng lúc, hãy chuyển "
+    "sang cơ sở dữ liệu bền vững như PostgreSQL/Supabase để tránh mất dữ liệu và xung đột ghi."
 )
