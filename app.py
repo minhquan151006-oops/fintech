@@ -475,9 +475,19 @@ elif page == "Admin":
             report_date = st.date_input("Chọn ngày", value=date.today())
             day_orders = [o for o in orders if o.get("date") == report_date.isoformat()]
             revenue = sum(int(o.get("total", 0)) for o in day_orders)
-            col1, col2 = st.columns(2)
-            col1.metric("Tổng doanh thu", vnd(revenue))
-            col2.metric("Số đơn hàng", len(day_orders))
+            day_members = {
+                normalize_phone(o.get("customer_phone", ""))
+                for o in day_orders
+                if normalize_phone(o.get("customer_phone", ""))
+            }
+            day_points_earned = sum(int(o.get("points_earned", 0) or 0) for o in day_orders)
+            day_points_redeemed = sum(int(o.get("points_redeemed", 0) or 0) for o in day_orders)
+            metric_cols = st.columns(4)
+            metric_cols[0].metric("Tổng doanh thu", vnd(revenue))
+            metric_cols[1].metric("Số đơn hàng", len(day_orders))
+            metric_cols[2].metric("Thành viên mua hàng", len(day_members))
+            metric_cols[3].metric("Điểm đã phát hành", f"{day_points_earned:,}")
+            st.caption(f"Điểm thưởng đã được sử dụng trong ngày: **{day_points_redeemed:,} điểm**.")
             if day_orders:
                 st.dataframe([{"Mã đơn": o["order_id"], "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Tổng tiền (₫)": o["total"]} for o in day_orders], use_container_width=True, hide_index=True)
                 import csv
@@ -493,8 +503,8 @@ elif page == "Admin":
         with tab_orders:
             st.subheader("Toàn bộ đơn hàng")
             if orders:
-                st.dataframe([{"Mã đơn": o["order_id"], "Ngày": o.get("date", ""), "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Số món": sum(int(i["quantity"]) for i in o["items"]), "Tổng tiền (₫)": o["total"]} for o in reversed(orders)], use_container_width=True, hide_index=True)
+                st.dataframe([{"Mã đơn": o["order_id"], "Ngày": o.get("date", ""), "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Điện thoại": o.get("customer_phone", ""), "Số món": sum(int(i["quantity"]) for i in o["items"]), "Điểm cộng": int(o.get("points_earned", 0) or 0), "Điểm dùng": int(o.get("points_redeemed", 0) or 0), "Tổng tiền (₫)": o["total"]} for o in reversed(orders)], use_container_width=True, hide_index=True)
             else:
                 st.info("Chưa có đơn hàng nào.")
 
-st.caption("Lưu ý: Dữ liệu menu và đơn hàng được lưu trong các file JSON trên máy chủ. Với Streamlit Community Cloud, file cục bộ có thể không bền vững sau khi khởi động lại; nên chuyển sang cơ sở dữ liệu như SQLite/Supabase khi triển khai kinh doanh thực tế.")
+st.caption("Điểm thành viên: 1 điểm cho mỗi 10.000 ₫ thanh toán; 100 điểm đổi 10.000 ₫. Điểm được tra cứu bằng số điện thoại, hiện chưa xác minh OTP. Dữ liệu menu và đơn hàng được lưu trong JSON; nên chuyển sang cơ sở dữ liệu bền vững và bổ sung xác minh số điện thoại trước khi triển khai kinh doanh thực tế.")
