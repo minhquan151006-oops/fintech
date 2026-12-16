@@ -1,35 +1,84 @@
-from datetime import datetime, date
+from datetime import date, datetime
 from html import escape
-from pathlib import Path
-from uuid import uuid4
 import hmac
 import json
-import re
 import os
-from urllib.request import Request, urlopen
+from pathlib import Path
+import re
+from uuid import uuid4
 
+from google import genai
+from google.genai import types
 import streamlit as st
 
 st.set_page_config(page_title="Trà Sữa Milktea", page_icon="🧋", layout="wide")
+
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 DATA_DIR = Path(".")
 MENU_FILE = DATA_DIR / "milktea_menu.json"
 ORDERS_FILE = DATA_DIR / "milktea_orders.json"
 
 DEFAULT_DRINKS = {
-    "Trà sữa truyền thống": {"prices": {"S": 30000, "M": 38000, "L": 45000}, "image": "https://images.unsplash.com/photo-1558857563-b371033873b8?auto=format&fit=crop&w=900&q=80"},
-    "Trà sữa matcha": {"prices": {"S": 35000, "M": 42000, "L": 49000}, "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80"},
-    "Trà sữa socola": {"prices": {"S": 35000, "M": 42000, "L": 49000}, "image": "https://images.unsplash.com/photo-1525385133512-2f3fd5c50347?auto=format&fit=crop&w=900&q=80"},
-    "Trà đào": {"prices": {"S": 28000, "M": 35000, "L": 42000}, "image": "https://images.unsplash.com/photo-1544145945-f90425340c7e?auto=format&fit=crop&w=900&q=80"},
-    "Trà vải": {"prices": {"S": 28000, "M": 35000, "L": 42000}, "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80"},
-    "Matcha latte": {"prices": {"S": 35000, "M": 42000, "L": 49000}, "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80"},
+    "Trà sữa truyền thống": {
+        "prices": {"S": 30000, "M": 38000, "L": 45000},
+        "image": "https://images.unsplash.com/photo-1558857563-b371033873b8?auto=format&fit=crop&w=900&q=80",
+    },
+    "Trà sữa matcha": {
+        "prices": {"S": 35000, "M": 42000, "L": 49000},
+        "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80",
+    },
+    "Trà sữa socola": {
+        "prices": {"S": 35000, "M": 42000, "L": 49000},
+        "image": "https://images.unsplash.com/photo-1525385133512-2f3fd5c50347?auto=format&fit=crop&w=900&q=80",
+    },
+    "Trà đào": {
+        "prices": {"S": 28000, "M": 35000, "L": 42000},
+        "image": "https://images.unsplash.com/photo-1544145945-f90425340c7e?auto=format&fit=crop&w=900&q=80",
+    },
+    "Trà vải": {
+        "prices": {"S": 28000, "M": 35000, "L": 42000},
+        "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80",
+    },
+    "Matcha latte": {
+        "prices": {"S": 35000, "M": 42000, "L": 49000},
+        "image": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=900&q=80",
+    },
 }
-DEFAULT_TOPPINGS = {"Trân châu đen": 7000, "Trân châu trắng": 8000, "Pudding trứng": 8000, "Thạch trái cây": 7000, "Kem cheese": 12000}
+DEFAULT_TOPPINGS = {
+    "Trân châu đen": 7000,
+    "Trân châu trắng": 8000,
+    "Pudding trứng": 8000,
+    "Thạch trái cây": 7000,
+    "Kem cheese": 12000,
+}
 SUGAR_LEVELS = [0, 25, 50, 75, 100]
 ICE_LEVELS = [0, 25, 50, 75, 100]
 
 
-def read_json(path, default):
+def get_secret(name: str) -> str:
+    """Lấy giá trị từ Streamlit Secrets hoặc biến môi trường."""
+    try:
+        val = st.secrets.get(name, "")
+    except Exception:
+        val = ""
+    if val:
+        return str(val)
+    return os.getenv(name, "")
+
+
+def get_api_key() -> str:
+    return get_secret("GOOGLE_API_KEY") or get_secret("GEMINI_API_KEY")
+
+
+def get_ai_client():
+    api_key = get_api_key()
+    if not api_key:
+        return None
+    return genai.Client(api_key=api_key)
+
+
+def read_json(path: Path, default):
     if not path.exists():
         return default.copy() if isinstance(default, dict) else list(default)
     try:
@@ -40,29 +89,31 @@ def read_json(path, default):
         return default.copy()
 
 
-def write_json(path, data):
+def write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = path.with_suffix(path.suffix + ".tmp")
     with temp_path.open("w", encoding="utf-8") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
     os.replace(temp_path, path)
 
 
-def load_menu():
+def load_menu() -> dict:
     data = read_json(MENU_FILE, {"drinks": DEFAULT_DRINKS, "toppings": DEFAULT_TOPPINGS})
-    if "drinks" not in data or "toppings" not in data:
+    if not isinstance(data, dict) or "drinks" not in data or "toppings" not in data:
         return {"drinks": DEFAULT_DRINKS.copy(), "toppings": DEFAULT_TOPPINGS.copy()}
     return data
 
 
-def vnd(amount):
+def vnd(amount) -> str:
     return f"{int(amount):,}".replace(",", ".") + " ₫"
 
-def normalize_phone(phone):
+
+def normalize_phone(phone) -> str:
     digits = re.sub(r"\D", "", str(phone or ""))
     return digits if 9 <= len(digits) <= 15 else ""
 
 
-def loyalty_balance(phone, order_records):
+def loyalty_balance(phone: str, order_records: list) -> int:
     if not phone:
         return 0
     balance = 0
@@ -73,7 +124,7 @@ def loyalty_balance(phone, order_records):
     return max(balance, 0)
 
 
-def find_customer_orders(customer_name, customer_phone, order_records):
+def find_customer_orders(customer_name: str, customer_phone: str, order_records: list) -> list:
     matches = []
     name_key = str(customer_name or "").strip().casefold()
     for record in order_records:
@@ -87,7 +138,7 @@ def find_customer_orders(customer_name, customer_phone, order_records):
     return matches
 
 
-def make_smart_profile(customer_orders):
+def make_smart_profile(customer_orders: list) -> dict:
     drink_counts = {}
     size_counts = {}
     sugar_total = 0
@@ -122,7 +173,7 @@ def make_smart_profile(customer_orders):
     }
 
 
-def popular_drinks(order_records, available_drinks):
+def popular_drinks(order_records: list, available_drinks: dict) -> list:
     counts = {}
     for order in order_records:
         for item in order.get("items", []):
@@ -132,7 +183,68 @@ def popular_drinks(order_records, available_drinks):
     return sorted(counts, key=counts.get, reverse=True)
 
 
-def make_receipt_html(items, order_id, created_at, total, customer, customer_phone='', subtotal=None, discount=0, points_redeemed=0, points_earned=0):
+def build_menu_context(drinks: dict, toppings: dict) -> str:
+    lines = ["MENU THỨC UỐNG:"]
+    for name, info in drinks.items():
+        prices = info.get("prices", {})
+        price_str = ", ".join(f"{sz}: {vnd(p)}" for sz, p in prices.items())
+        lines.append(f"- {name} ({price_str})")
+    lines.append("\nTOPPING:")
+    for t_name, t_price in toppings.items():
+        lines.append(f"- {t_name}: +{vnd(t_price)}")
+    lines.append("\nCHÍNH SÁCH ĐIỂM THÀNH VIÊN: Tích 1 điểm / 10.000 ₫ thanh toán; 100 điểm đổi giảm 10.000 ₫.")
+    lines.append("MỨC ĐƯỜNG / ĐÁ: 0%, 25%, 50%, 75%, 100%.")
+    return "\n".join(lines)
+
+
+def ask_gemini_chatbot(messages: list, drinks: dict, toppings: dict) -> str:
+    client = get_ai_client()
+    if client is None:
+        return "Chưa cấu hình khóa API (`GOOGLE_API_KEY` hoặc `GEMINI_API_KEY`) trong Streamlit Secrets hoặc biến môi trường."
+
+    system_instruction = (
+        "Bạn là nhân viên tư vấn thân thiện của quán Trà Sữa Milktea. "
+        "Hãy trả lời ngắn gọn, rõ ràng bằng tiếng Việt, chỉ dựa trên thông tin menu và chính sách dưới đây. "
+        "Nếu khách hỏi món không có trong menu, hãy báo khéo và gợi ý món tương tự trong menu.\n\n"
+        + build_menu_context(drinks, toppings)
+    )
+
+    contents = []
+    for msg in messages[-12:]:
+        role = "user" if msg.get("role") == "user" else "model"
+        text = str(msg.get("content", "")).strip()
+        if text:
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
+
+    if not contents:
+        return "Bạn muốn mình tư vấn món gì hôm nay?"
+
+    try:
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+            ),
+        )
+        return (response.text or "").strip() or "Xin lỗi, mình chưa nhận được phản hồi phù hợp. Bạn thử hỏi lại nhé!"
+    except Exception as exc:
+        return f"Không thể kết nối trợ lý AI lúc này: {exc}"
+
+
+def make_receipt_html(
+    items,
+    order_id,
+    created_at,
+    total,
+    customer,
+    customer_phone="",
+    subtotal=None,
+    discount=0,
+    points_redeemed=0,
+    points_earned=0,
+) -> str:
     rows = "".join(
         "<tr>"
         f"<td>{escape(item['drink'])}<br><small>Size {escape(item['size'])} · Đường {item['sugar']}% · Đá {item['ice']}%</small>"
@@ -162,12 +274,23 @@ if "customer_order_ids" not in st.session_state:
     st.session_state.customer_order_ids = []
 if "admin_authenticated" not in st.session_state:
     st.session_state.admin_authenticated = False
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = [
+        {
+            "role": "assistant",
+            "content": "Chào bạn! Mình là trợ lý của **Trà Sữa Milktea**. Bạn cần gợi ý món, chọn topping hay hỏi về điểm tích lũy cứ nhắn mình nhé!",
+        }
+    ]
+if "_pending_customer_name" in st.session_state:
+    st.session_state.customer_name = st.session_state.pop("_pending_customer_name")
+if "_pending_customer_phone" in st.session_state:
+    st.session_state.customer_phone_input = st.session_state.pop("_pending_customer_phone")
 
 st.title("🧋 Trà Sữa Milktea")
 st.write("Chọn thức uống, tùy chỉnh đường/đá và topping, nhận gợi ý cá nhân hóa và lưu lại lịch sử đơn hàng.")
 
 with st.sidebar:
-    page = st.radio("Điều hướng", ["Đặt món", "Lịch sử đơn hàng", "Admin"], key="page_navigation")
+    page = st.radio("Điều hướng", ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"], key="page_navigation")
     st.divider()
     st.header("🍹 Menu thức uống")
     if DRINKS:
@@ -206,13 +329,19 @@ if page == "Đặt món":
                     st.markdown(f"**{name}**")
                     st.caption(f"Bạn đã đặt {profile['drink_counts'][name]} ly")
                     if st.button("Đặt theo khẩu vị của tôi", key=f"smart_recommend_{idx}_{name}"):
-                        size_choice = profile["preferred_size"] if profile["preferred_size"] in DRINKS[name]["prices"] else "M"
+                        prices_map = DRINKS[name].get("prices", {})
+                        size_choice = profile["preferred_size"] if profile["preferred_size"] in prices_map else next(iter(prices_map), "M")
                         toppings_choice = [t for t in profile["toppings"] if t in TOPPINGS]
-                        unit_price = int(DRINKS[name]["prices"][size_choice]) + sum(int(TOPPINGS[t]) for t in toppings_choice)
+                        unit_price = int(prices_map.get(size_choice, 0)) + sum(int(TOPPINGS[t]) for t in toppings_choice)
                         st.session_state.cart.append({
-                            "drink": name, "size": size_choice, "toppings": toppings_choice,
-                            "sugar": profile["sugar"], "ice": profile["ice"],
-                            "quantity": 1, "unit_price": unit_price, "line_total": unit_price,
+                            "drink": name,
+                            "size": size_choice,
+                            "toppings": toppings_choice,
+                            "sugar": profile["sugar"],
+                            "ice": profile["ice"],
+                            "quantity": 1,
+                            "unit_price": unit_price,
+                            "line_total": unit_price,
                         })
                         st.rerun()
     else:
@@ -224,26 +353,37 @@ if page == "Đặt món":
         else:
             st.subheader("🧋 Khám phá menu")
             st.caption("Chưa có đủ lịch sử để cá nhân hóa. Đây là một vài lựa chọn để bạn bắt đầu.")
-            suggestions = sorted(DRINKS, key=lambda name: int(DRINKS[name]["prices"].get("M", 0)))[:3]
+            suggestions = sorted(
+                DRINKS,
+                key=lambda name: int((DRINKS[name].get("prices", {}).get("M") or next(iter(DRINKS[name].get("prices", {}).values()), 0))),
+            )[:3]
         if suggestions:
             cols = st.columns(len(suggestions))
             for idx, name in enumerate(suggestions):
                 with cols[idx]:
                     st.markdown(f"**{name}**")
                     if name in DRINKS:
-                        st.caption(f"Size M: {vnd(DRINKS[name]['prices']['M'])}")
+                        prices_map = DRINKS[name].get("prices", {})
+                        default_size = "M" if "M" in prices_map else next(iter(prices_map), "S")
+                        price = int(prices_map.get(default_size, 0))
+                        st.caption(f"Size {default_size}: {vnd(price)}")
                         if st.button("Thêm gợi ý", key=f"popular_recommend_{idx}_{name}"):
-                            price = int(DRINKS[name]["prices"]["M"])
                             st.session_state.cart.append({
-                                "drink": name, "size": "M", "toppings": [],
-                                "sugar": 50, "ice": 50, "quantity": 1,
-                                "unit_price": price, "line_total": price,
+                                "drink": name,
+                                "size": default_size,
+                                "toppings": [],
+                                "sugar": 50,
+                                "ice": 50,
+                                "quantity": 1,
+                                "unit_price": price,
+                                "line_total": price,
                             })
                             st.rerun()
 
     if normalized_phone:
         points_balance = loyalty_balance(normalized_phone, orders)
         st.info(f"🎁 Điểm thành viên hiện có: **{points_balance:,} điểm** · 100 điểm đổi 10.000 ₫ khi thanh toán.")
+
     left, right = st.columns([1, 1])
     with left:
         st.subheader("Tạo món")
@@ -253,15 +393,32 @@ if page == "Đặt món":
             with st.form("order_item_form"):
                 drink = st.selectbox("Loại nước:", list(DRINKS))
                 size = st.radio("Size:", ["S", "M", "L"], horizontal=True)
-                topping_choices = st.multiselect("Topping (có thể chọn nhiều):", list(TOPPINGS), format_func=lambda item: f"{item} (+{vnd(TOPPINGS[item])})")
+                topping_choices = st.multiselect(
+                    "Topping (có thể chọn nhiều):",
+                    list(TOPPINGS),
+                    format_func=lambda item: f"{item} (+{vnd(TOPPINGS[item])})",
+                )
                 sugar = st.select_slider("Lượng đường:", options=SUGAR_LEVELS, value=50, format_func=lambda x: f"{x}%")
                 ice = st.select_slider("Lượng đá:", options=ICE_LEVELS, value=50, format_func=lambda x: f"{x}%")
                 quantity = st.number_input("Số lượng:", min_value=1, max_value=99, value=1, step=1)
                 submitted = st.form_submit_button("➕ Thêm vào hóa đơn", type="primary", use_container_width=True)
             if submitted:
-                unit_price = int(DRINKS[drink]["prices"][size]) + sum(int(TOPPINGS[item]) for item in topping_choices)
-                st.session_state.cart.append({"drink": drink, "size": size, "toppings": list(topping_choices), "sugar": int(sugar), "ice": int(ice), "quantity": int(quantity), "unit_price": unit_price, "line_total": unit_price * int(quantity)})
-                st.rerun()
+                prices_map = DRINKS[drink].get("prices", {})
+                if size not in prices_map:
+                    st.error(f"Món '{drink}' hiện chưa có giá cho size {size}.")
+                else:
+                    unit_price = int(prices_map[size]) + sum(int(TOPPINGS[item]) for item in topping_choices)
+                    st.session_state.cart.append({
+                        "drink": drink,
+                        "size": size,
+                        "toppings": list(topping_choices),
+                        "sugar": int(sugar),
+                        "ice": int(ice),
+                        "quantity": int(quantity),
+                        "unit_price": unit_price,
+                        "line_total": unit_price * int(quantity),
+                    })
+                    st.rerun()
 
     with right:
         st.subheader("🧾 Hóa đơn hiện tại")
@@ -270,10 +427,21 @@ if page == "Đặt món":
         else:
             for index, item in enumerate(st.session_state.cart, start=1):
                 topping_text = ", ".join(item["toppings"]) if item["toppings"] else "Không"
-                st.write(f"**{index}. {item['drink']} – size {item['size']} × {item['quantity']}**  \nĐường {item['sugar']}% · Đá {item['ice']}% · Topping: {topping_text}  \n{vnd(item['line_total'])}")
+                st.write(
+                    f"**{index}. {item['drink']} – size {item['size']} × {item['quantity']}**  \n"
+                    f"Đường {item['sugar']}% · Đá {item['ice']}% · Topping: {topping_text}  \n"
+                    f"{vnd(item['line_total'])}"
+                )
             total = sum(item["line_total"] for item in st.session_state.cart)
             st.metric("TẠM TÍNH", vnd(total))
-            remove_index = st.selectbox("Chọn món cần xóa:", list(range(len(st.session_state.cart))), format_func=lambda i: f"{i + 1}. {st.session_state.cart[i]['drink']} – size {st.session_state.cart[i]['size']}", key="remove_item_index")
+            safe_idx = min(st.session_state.get("remove_item_index", 0), len(st.session_state.cart) - 1)
+            remove_index = st.selectbox(
+                "Chọn món cần xóa:",
+                list(range(len(st.session_state.cart))),
+                index=safe_idx,
+                format_func=lambda i: f"{i + 1}. {st.session_state.cart[i]['drink']} – size {st.session_state.cart[i]['size']}",
+                key="remove_item_index",
+            )
             c1, c2 = st.columns(2)
             if c1.button("Xóa món đã chọn", use_container_width=True):
                 st.session_state.cart.pop(remove_index)
@@ -315,7 +483,7 @@ if page == "Đặt món":
             "✅ Xác nhận đặt hàng và lưu đơn",
             type="primary",
             use_container_width=True,
-            disabled=not customer.strip() or (phone_input.strip() and not normalized_phone),
+            disabled=not customer or (bool(phone_input.strip()) and not normalized_phone),
         ):
             created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             order_id = uuid4().hex[:8].upper()
@@ -325,7 +493,7 @@ if page == "Đặt món":
                 "date": date.today().isoformat(),
                 "customer": customer,
                 "customer_phone": normalized_phone,
-                "items": st.session_state.cart.copy(),
+                "items": [dict(i, toppings=list(i["toppings"])) for i in st.session_state.cart],
                 "subtotal": subtotal,
                 "loyalty_discount": discount,
                 "points_redeemed": int(redeem_points),
@@ -337,8 +505,16 @@ if page == "Đặt món":
                 write_json(ORDERS_FILE, orders)
                 st.session_state.customer_order_ids.append(order_id)
                 st.session_state.last_receipt = make_receipt_html(
-                    order["items"], order_id, created_at, payable_total, customer,
-                    normalized_phone, subtotal, discount, int(redeem_points), int(points_earned_preview),
+                    order["items"],
+                    order_id,
+                    created_at,
+                    payable_total,
+                    customer,
+                    normalized_phone,
+                    subtotal,
+                    discount,
+                    int(redeem_points),
+                    int(points_earned_preview),
                 )
                 st.session_state.last_order_id = order_id
                 st.session_state.cart = []
@@ -351,7 +527,7 @@ if page == "Đặt món":
                 )
             except OSError as exc:
                 st.error(f"Không thể lưu đơn hàng: {exc}")
-        if not customer.strip():
+        if not customer:
             st.caption("Nhập tên khách hàng để xác nhận và lưu đơn.")
 
     if "last_receipt" in st.session_state and not st.session_state.cart:
@@ -376,18 +552,60 @@ elif page == "Lịch sử đơn hàng":
                     st.write(f"- {item['drink']} size {item['size']} × {item['quantity']} — {vnd(item['line_total'])}")
                 if st.button("Mua lại đơn này", key=f"repeat_{order['order_id']}"):
                     for item in order["items"]:
-                        if item["drink"] in DRINKS:
-                            st.session_state.cart.append(item.copy())
-                    st.session_state.customer_name = order.get("customer", "")
-                    st.session_state.customer_phone_input = order.get("customer_phone", "")
+                        drink_name = item.get("drink")
+                        size_code = item.get("size", "M")
+                        if drink_name in DRINKS and size_code in DRINKS[drink_name].get("prices", {}):
+                            valid_toppings = [t for t in item.get("toppings", []) if t in TOPPINGS]
+                            qty = int(item.get("quantity", 1) or 1)
+                            unit_price = int(DRINKS[drink_name]["prices"][size_code]) + sum(int(TOPPINGS[t]) for t in valid_toppings)
+                            st.session_state.cart.append({
+                                "drink": drink_name,
+                                "size": size_code,
+                                "toppings": valid_toppings,
+                                "sugar": int(item.get("sugar", 50) or 50),
+                                "ice": int(item.get("ice", 50) or 50),
+                                "quantity": qty,
+                                "unit_price": unit_price,
+                                "line_total": unit_price * qty,
+                            })
+                    st.session_state._pending_customer_name = order.get("customer", "")
+                    st.session_state._pending_customer_phone = order.get("customer_phone", "")
                     st.rerun()
+
+elif page == "Trợ lý AI":
+    st.header("🤖 Trợ lý tư vấn Trà Sữa Milktea")
+    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Hỗ trợ gợi ý món, mức đường/đá, topping và điểm thưởng.")
+
+    col_act1, col_act2 = st.columns([1, 4])
+    if col_act1.button("Xóa đoạn chat"):
+        st.session_state.chat_messages = [
+            {
+                "role": "assistant",
+                "content": "Đã làm mới cuộc trò chuyện. Mình có thể giúp gì cho bạn?",
+            }
+        ]
+        st.rerun()
+
+    for msg in st.session_state.chat_messages:
+        with st.chat_message("user" if msg.get("role") == "user" else "assistant"):
+            st.markdown(msg.get("content", ""))
+
+    user_prompt = st.chat_input("Nhập câu hỏi về menu, gợi ý món, topping...")
+    if user_prompt:
+        clean_prompt = user_prompt.strip()
+        if clean_prompt:
+            st.session_state.chat_messages.append({"role": "user", "content": clean_prompt})
+            with st.chat_message("user"):
+                st.markdown(clean_prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("Đang suy nghĩ..."):
+                    reply = ask_gemini_chatbot(st.session_state.chat_messages, DRINKS, TOPPINGS)
+                st.markdown(reply)
+            st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
 elif page == "Admin":
     st.header("🔐 Khu vực quản trị")
-    try:
-        configured_password = st.secrets.get("ADMIN_PASSWORD", "")
-    except Exception:
-        configured_password = os.environ.get("ADMIN_PASSWORD", "")
+    configured_password = get_secret("ADMIN_PASSWORD")
     if not configured_password:
         st.warning("Chưa cấu hình mật khẩu Admin. Hãy thêm ADMIN_PASSWORD vào Streamlit Secrets hoặc biến môi trường.")
     if not st.session_state.admin_authenticated:
@@ -415,32 +633,41 @@ elif page == "Admin":
                 add_drink = st.form_submit_button("Thêm thức uống")
             if add_drink:
                 if new_name.strip() and new_name.strip() not in DRINKS:
-                    DRINKS[new_name.strip()] = {"prices": {"S": int(p_s), "M": int(p_m), "L": int(p_l)}, "image": new_image.strip()}
+                    DRINKS[new_name.strip()] = {
+                        "prices": {"S": int(p_s), "M": int(p_m), "L": int(p_l)},
+                        "image": new_image.strip(),
+                    }
                     write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
                     st.success("Đã thêm thức uống.")
                     st.rerun()
-                st.error("Tên món trống hoặc đã tồn tại.")
+                else:
+                    st.error("Tên món trống hoặc đã tồn tại.")
             st.divider()
             st.subheader("Chỉnh sửa / xóa thức uống")
             if DRINKS:
                 edit_name = st.selectbox("Chọn thức uống:", list(DRINKS), key="edit_drink")
                 current = DRINKS[edit_name]
+                cur_prices = current.get("prices", {})
                 with st.form("edit_drink_form"):
                     edited_name = st.text_input("Tên hiển thị", value=edit_name)
-                    e_s = st.number_input("Giá size S (₫)", min_value=0, step=1000, value=int(current["prices"]["S"]))
-                    e_m = st.number_input("Giá size M (₫)", min_value=0, step=1000, value=int(current["prices"]["M"]))
-                    e_l = st.number_input("Giá size L (₫)", min_value=0, step=1000, value=int(current["prices"]["L"]))
+                    e_s = st.number_input("Giá size S (₫)", min_value=0, step=1000, value=int(cur_prices.get("S", 30000)))
+                    e_m = st.number_input("Giá size M (₫)", min_value=0, step=1000, value=int(cur_prices.get("M", 38000)))
+                    e_l = st.number_input("Giá size L (₫)", min_value=0, step=1000, value=int(cur_prices.get("L", 45000)))
                     e_image = st.text_input("URL ảnh", value=current.get("image", ""))
                     save_drink = st.form_submit_button("Lưu thay đổi")
                 if save_drink:
                     if edited_name.strip() and (edited_name.strip() == edit_name or edited_name.strip() not in DRINKS):
                         if edited_name.strip() != edit_name:
                             DRINKS.pop(edit_name)
-                        DRINKS[edited_name.strip()] = {"prices": {"S": int(e_s), "M": int(e_m), "L": int(e_l)}, "image": e_image.strip()}
+                        DRINKS[edited_name.strip()] = {
+                            "prices": {"S": int(e_s), "M": int(e_m), "L": int(e_l)},
+                            "image": e_image.strip(),
+                        }
                         write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
                         st.success("Đã cập nhật thức uống và giá.")
                         st.rerun()
-                    st.error("Tên mới không hợp lệ hoặc đã được sử dụng.")
+                    else:
+                        st.error("Tên mới không hợp lệ hoặc đã được sử dụng.")
                 if st.button("Xóa thức uống đã chọn", type="secondary"):
                     DRINKS.pop(edit_name)
                     write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
@@ -453,10 +680,14 @@ elif page == "Admin":
                 topping_name = st.text_input("Tên topping mới")
                 topping_price = st.number_input("Giá topping (₫)", min_value=0, step=1000, value=7000)
                 add_topping = st.form_submit_button("Thêm topping")
-            if add_topping and topping_name.strip() and topping_name.strip() not in TOPPINGS:
-                TOPPINGS[topping_name.strip()] = int(topping_price)
-                write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
-                st.rerun()
+            if add_topping:
+                if topping_name.strip() and topping_name.strip() not in TOPPINGS:
+                    TOPPINGS[topping_name.strip()] = int(topping_price)
+                    write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
+                    st.success("Đã thêm topping.")
+                    st.rerun()
+                else:
+                    st.error("Tên topping trống hoặc đã tồn tại.")
             if TOPPINGS:
                 topping_to_edit = st.selectbox("Chọn topping cần sửa/xóa", list(TOPPINGS), key="edit_topping")
                 with st.form("edit_topping_form"):
@@ -465,6 +696,7 @@ elif page == "Admin":
                 if save_topping:
                     TOPPINGS[topping_to_edit] = int(updated_topping_price)
                     write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
+                    st.success("Đã cập nhật giá topping.")
                     st.rerun()
                 if st.button("Xóa topping đã chọn"):
                     TOPPINGS.pop(topping_to_edit)
@@ -490,22 +722,62 @@ elif page == "Admin":
             metric_cols[3].metric("Điểm đã phát hành", f"{day_points_earned:,}")
             st.caption(f"Điểm thưởng đã được sử dụng trong ngày: **{day_points_redeemed:,} điểm**.")
             if day_orders:
-                st.dataframe([{"Mã đơn": o["order_id"], "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Tổng tiền (₫)": o["total"]} for o in day_orders], use_container_width=True, hide_index=True)
+                st.dataframe(
+                    [
+                        {
+                            "Mã đơn": o["order_id"],
+                            "Thời gian": o["created_at"],
+                            "Khách hàng": o.get("customer", ""),
+                            "Tổng tiền (₫)": o["total"],
+                        }
+                        for o in day_orders
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
                 import csv
                 import io
+
                 csv_buffer = io.StringIO()
                 writer = csv.writer(csv_buffer)
                 writer.writerow(["order_id", "created_at", "customer", "total"])
                 for order in day_orders:
                     writer.writerow([order["order_id"], order["created_at"], order.get("customer", ""), order["total"]])
-                st.download_button("⬇️ Tải báo cáo CSV", csv_buffer.getvalue().encode("utf-8-sig"), file_name=f"doanh-thu-{report_date.isoformat()}.csv", mime="text/csv")
+                st.download_button(
+                    "⬇️ Tải báo cáo CSV",
+                    csv_buffer.getvalue().encode("utf-8-sig"),
+                    file_name=f"doanh-thu-{report_date.isoformat()}.csv",
+                    mime="text/csv",
+                )
             else:
                 st.info("Không có đơn hàng trong ngày đã chọn.")
         with tab_orders:
             st.subheader("Toàn bộ đơn hàng")
             if orders:
-                st.dataframe([{"Mã đơn": o["order_id"], "Ngày": o.get("date", ""), "Thời gian": o["created_at"], "Khách hàng": o.get("customer", ""), "Điện thoại": o.get("customer_phone", ""), "Số món": sum(int(i["quantity"]) for i in o["items"]), "Điểm cộng": int(o.get("points_earned", 0) or 0), "Điểm dùng": int(o.get("points_redeemed", 0) or 0), "Tổng tiền (₫)": o["total"]} for o in reversed(orders)], use_container_width=True, hide_index=True)
+                st.dataframe(
+                    [
+                        {
+                            "Mã đơn": o["order_id"],
+                            "Ngày": o.get("date", ""),
+                            "Thời gian": o["created_at"],
+                            "Khách hàng": o.get("customer", ""),
+                            "Điện thoại": o.get("customer_phone", ""),
+                            "Số món": sum(int(i["quantity"]) for i in o["items"]),
+                            "Điểm cộng": int(o.get("points_earned", 0) or 0),
+                            "Điểm dùng": int(o.get("points_redeemed", 0) or 0),
+                            "Tổng tiền (₫)": o["total"],
+                        }
+                        for o in reversed(orders)
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
             else:
                 st.info("Chưa có đơn hàng nào.")
 
-st.caption("Điểm thành viên: 1 điểm cho mỗi 10.000 ₫ thanh toán; 100 điểm đổi 10.000 ₫. Điểm được tra cứu bằng số điện thoại, hiện chưa xác minh OTP. Dữ liệu menu và đơn hàng được lưu trong JSON; nên chuyển sang cơ sở dữ liệu bền vững và bổ sung xác minh số điện thoại trước khi triển khai kinh doanh thực tế.")
+st.caption(
+    "Điểm thành viên: 1 điểm cho mỗi 10.000 ₫ thanh toán; 100 điểm đổi 10.000 ₫. "
+    "Điểm được tra cứu bằng số điện thoại, hiện chưa xác minh OTP. "
+    "Dữ liệu menu và đơn hàng được lưu trong JSON; nên chuyển sang cơ sở dữ liệu bền vững "
+    "và bổ sung xác minh số điện thoại trước khi triển khai kinh doanh thực tế."
+)
