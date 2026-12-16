@@ -2,25 +2,29 @@ import csv
 import hmac
 import io
 import json
-import re
-import pandas as pd
-import uuid
-from datetime import date, datetime, timedelta
+import os
 from pathlib import Path
-from urllib.request import Request, urlopen
+import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+import uuid
 
+from datetime import date, datetime, timedelta
+from google import genai
+from google.genai import types
+import pandas as pd
 import streamlit as st
 
 st.set_page_config(page_title="Cơm Tấm Nhà Mình", page_icon="🍚", layout="wide")
 st.title("🍚 Cơm Tấm Nhà Mình")
 st.write("Đặt món trực tuyến, lưu lịch sử đơn hàng và đặt lại món yêu thích.")
 
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
 BASE_DIR = Path(__file__).resolve().parent
 MENU_FILE = BASE_DIR / "menu.json"
 ORDERS_FILE = BASE_DIR / "orders.json"
-
 DEFAULT_MENU = [
     {"id": "com-tam-suon", "name": "Cơm tấm sườn nướng", "category": "Món ăn", "price": 45000, "image_query": "cơm tấm sườn nướng"},
     {"id": "com-tam-suon-bi-cha", "name": "Cơm tấm sườn bì chả", "category": "Món ăn", "price": 55000, "image_query": "cơm tấm sườn bì chả"},
@@ -46,6 +50,7 @@ def load_json(path, default):
 
 def atomic_save_json(path, data):
     """Ghi tệp tạm rồi thay thế để giảm nguy cơ dữ liệu bị ghi dở."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(path.suffix + ".tmp")
     with temporary_path.open("w", encoding="utf-8") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
@@ -73,10 +78,26 @@ def load_orders():
 
 
 def get_secret(name, default=""):
+    """Lấy giá trị từ Streamlit Secrets hoặc biến môi trường."""
     try:
-        return str(st.secrets.get(name, default)).strip()
+        val = st.secrets.get(name, "")
     except Exception:
-        return default
+        val = ""
+    if val not in (None, ""):
+        return str(val).strip()
+    env_val = os.getenv(name, "")
+    return str(env_val).strip() if env_val else default
+
+
+def get_api_key():
+    return get_secret("GOOGLE_API_KEY") or get_secret("GEMINI_API_KEY")
+
+
+def get_ai_client():
+    api_key = get_api_key()
+    if not api_key:
+        return None
+    return genai.Client(api_key=api_key)
 
 
 BING_ENDPOINT = get_secret(
@@ -107,6 +128,52 @@ def bing_image_url(query, endpoint, api_key):
 
 def money(value):
     return f"{int(value):,} VND"
+
+
+def build_menu_context(menu_items):
+    lines = ["THỰC ĐƠN CƠM TẤM NHÀ MÌNH:"]
+    for item in menu_items:
+        lines.append(
+            f"- {item.get('name', 'Món')} ({item.get('category', 'Khác')}): {money(item.get('price', 0))}"
+        )
+    lines.append("\nCHÍNH SÁCH ĐIỂM THÀNH VIÊN: Tích 1 điểm cho mỗi 10.000 VND thanh toán; 100 điểm đổi giảm 10.000 VND.")
+    return "\n".join(lines)
+
+
+def ask_gemini_chatbot(messages, menu_items):
+    client = get_ai_client()
+    if client is None:
+        return "Chưa cấu hình khóa API (`GOOGLE_API_KEY` hoặc `GEMINI_API_KEY`) trong Streamlit Secrets hoặc biến môi trường."
+
+    system_instruction = (
+        "Bạn là nhân viên tư vấn thân thiện của quán Cơm Tấm Nhà Mình. "
+        "Hãy trả lời ngắn gọn, rõ ràng bằng tiếng Việt, chỉ dựa trên thực đơn và chính sách dưới đây. "
+        "Nếu khách hỏi món không có trong thực đơn, hãy báo khéo và gợi ý món phù hợp trong danh sách.\n\n"
+        + build_menu_context(menu_items)
+    )
+
+    contents = []
+    for msg in messages[-12:]:
+        role = "user" if msg.get("role") == "user" else "model"
+        text = str(msg.get("content", "")).strip()
+        if text:
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
+
+    if not contents:
+        return "Bạn muốn mình tư vấn món gì hôm nay?"
+
+    try:
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
+            ),
+        )
+        return (response.text or "").strip() or "Xin lỗi, mình chưa nhận được phản hồi phù hợp. Bạn thử hỏi lại nhé!"
+    except Exception as exc:
+        return f"Không thể kết nối trợ lý AI lúc này: {exc}"
 
 
 def receipt_text(order):
@@ -207,14 +274,26 @@ if st.session_state.pop("clear_cart_on_next_run", False):
     for menu_item in menu:
         st.session_state[f"quantity_{menu_item['id']}"] = 0
 
+if "_pending_customer_name" in st.session_state:
+    st.session_state["order_customer_name"] = st.session_state.pop("_pending_customer_name")
+if "_pending_customer_phone" in st.session_state:
+    st.session_state["order_customer_phone"] = st.session_state.pop("_pending_customer_phone")
+
 if "customer_order_ids" not in st.session_state:
     st.session_state.customer_order_ids = []
 if "is_admin" not in st.session_state:
     st.session_state.is_admin = False
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = [
+        {
+            "role": "assistant",
+            "content": "Chào bạn! Mình là trợ lý của **Cơm Tấm Nhà Mình**. Bạn cần gợi ý món cơm tấm, đồ uống hay hỏi về điểm thưởng cứ nhắn mình nhé!",
+        }
+    ]
 
 page = st.sidebar.radio(
     "Điều hướng",
-    ["Đặt món", "Lịch sử đơn hàng", "Admin"],
+    ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"],
 )
 st.sidebar.caption("Cơm Tấm Nhà Mình · Đặt món nhanh, lưu hóa đơn tiện lợi")
 
@@ -222,7 +301,6 @@ if page == "Đặt món":
     st.header("Thực đơn")
     if not menu:
         st.info("Menu hiện chưa có món nào. Vui lòng quay lại sau.")
-
     quantities = {}
     for category in ("Món ăn", "Đồ uống"):
         category_items = [item for item in menu if item["category"] == category]
@@ -247,14 +325,12 @@ if page == "Đặt món":
                     step=1,
                     key=f"quantity_{item['id']}",
                 )
-
     selected_items = [
         (item, int(quantities.get(item["id"], 0)))
         for item in menu
         if int(quantities.get(item["id"], 0)) > 0
     ]
     total = sum(int(item["price"]) * quantity for item, quantity in selected_items)
-
     st.divider()
     st.subheader("Xác nhận đơn hàng")
     if not selected_items:
@@ -263,11 +339,11 @@ if page == "Đặt món":
         st.write(f"**Tạm tính: {money(total)}**")
         customer_name = st.text_input(
             "Tên khách hàng (không bắt buộc)",
-            value=st.session_state.get("repeat_customer_name", ""),
+            key="order_customer_name",
         )
         customer_phone_input = st.text_input(
             "Số điện thoại thành viên (không bắt buộc)",
-            value=st.session_state.get("repeat_customer_phone", ""),
+            key="order_customer_phone",
             help="Dùng số điện thoại để tích lũy và tra cứu điểm thưởng.",
         )
         normalized_phone = normalize_phone(customer_phone_input)
@@ -317,8 +393,8 @@ if page == "Đặt món":
                     st.session_state.customer_order_ids.append(order["order_id"])
                     st.session_state.last_order = order
                     st.session_state["clear_cart_on_next_run"] = True
-                    st.session_state["repeat_customer_name"] = ""
-                    st.session_state["repeat_customer_phone"] = ""
+                    st.session_state["_pending_customer_name"] = ""
+                    st.session_state["_pending_customer_phone"] = ""
                     success_text = f"Đặt hàng thành công! Mã đơn: {order['order_id']}."
                     if order["points_earned"]:
                         success_text += f" Bạn được cộng {order['points_earned']:,} điểm."
@@ -332,7 +408,6 @@ if page == "Đặt món":
                     )
                 except OSError as exc:
                     st.error(f"Không thể lưu đơn hàng: {exc}")
-
     if "last_order" in st.session_state and not selected_items:
         last_order = st.session_state.last_order
         st.success(f"Đơn gần nhất đã lưu: {last_order['order_id']} · {money(last_order['total'])}")
@@ -352,10 +427,9 @@ elif page == "Lịch sử đơn hàng":
     )
     current_orders = [
         order for order in load_orders()
-        if order["order_id"] in st.session_state.customer_order_ids
+        if order.get("order_id") in st.session_state.customer_order_ids
     ]
     current_orders.sort(key=lambda order: order.get("created_at", ""), reverse=True)
-
     if not current_orders:
         st.info("Bạn chưa đặt đơn nào trong phiên này. Sau khi đặt món, đơn hàng sẽ xuất hiện tại đây.")
     else:
@@ -383,14 +457,44 @@ elif page == "Lịch sử đơn hàng":
                 if col_repeat.button("🔁 Đặt lại đơn này", key=f"repeat_{order['order_id']}"):
                     for menu_item in menu:
                         st.session_state[f"quantity_{menu_item['id']}"] = 0
-                    for ordered_item in order["items"]:
-                        if any(m["id"] == ordered_item["item_id"] for m in menu):
-                            st.session_state[f"quantity_{ordered_item['item_id']}"] = int(ordered_item["quantity"])
-                    st.session_state.repeat_customer_name = order.get("customer_name", "")
-                    st.session_state.repeat_customer_phone = order.get("customer_phone", "")
-                    st.session_state.last_repeated_order = order["order_id"]
-                    st.success("Đã đưa món từ đơn cũ vào giỏ. Chuyển sang Đặt món để xác nhận.")
+                    for ordered_item in order.get("items", []):
+                        item_id = ordered_item.get("item_id")
+                        if item_id and any(m["id"] == item_id for m in menu):
+                            st.session_state[f"quantity_{item_id}"] = int(ordered_item.get("quantity", 1) or 1)
+                    st.session_state["_pending_customer_name"] = order.get("customer_name", "")
+                    st.session_state["_pending_customer_phone"] = order.get("customer_phone", "")
                     st.rerun()
+
+elif page == "Trợ lý AI":
+    st.header("🤖 Trợ lý tư vấn Cơm Tấm Nhà Mình")
+    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Hỗ trợ gợi ý món ăn, đồ uống, giá cả và điểm thưởng.")
+
+    col_act1, col_act2 = st.columns([1, 4])
+    if col_act1.button("Xóa đoạn chat"):
+        st.session_state.chat_messages = [
+            {
+                "role": "assistant",
+                "content": "Đã làm mới cuộc trò chuyện. Mình có thể giúp gì cho bạn?",
+            }
+        ]
+        st.rerun()
+
+    for msg in st.session_state.chat_messages:
+        with st.chat_message("user" if msg.get("role") == "user" else "assistant"):
+            st.markdown(msg.get("content", ""))
+
+    user_prompt = st.chat_input("Nhập câu hỏi về thực đơn, gợi ý món, giá...")
+    if user_prompt:
+        clean_prompt = user_prompt.strip()
+        if clean_prompt:
+            st.session_state.chat_messages.append({"role": "user", "content": clean_prompt})
+            with st.chat_message("user"):
+                st.markdown(clean_prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("Đang suy nghĩ..."):
+                    reply = ask_gemini_chatbot(st.session_state.chat_messages, menu)
+                st.markdown(reply)
+            st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
 elif page == "Admin":
     st.header("🔐 Trung tâm quản trị")
@@ -418,11 +522,9 @@ elif page == "Admin":
         if logout_col.button("Đăng xuất", use_container_width=True):
             st.session_state.is_admin = False
             st.rerun()
-
         dashboard_tab, menu_tab, orders_tab = st.tabs(
             ["📊 Tổng quan & phân tích", "🍽️ Quản lý thực đơn", "🧾 Đơn hàng & khách hàng"]
         )
-
         with dashboard_tab:
             st.subheader("Phân tích doanh thu và hiệu quả bán hàng")
             date_col1, date_col2 = st.columns(2)
@@ -443,7 +545,6 @@ elif page == "Admin":
             if end_date < start_date:
                 st.warning("Ngày kết thúc sớm hơn ngày bắt đầu. Hệ thống sẽ đảo lại khoảng thời gian.")
                 start_date, end_date = end_date, start_date
-
             all_orders = load_orders()
             period_orders = [
                 order for order in all_orders
@@ -452,10 +553,6 @@ elif page == "Admin":
             ]
             order_count = len(period_orders)
             revenue = sum(int(order.get("total", 0) or 0) for order in period_orders)
-            subtotal_revenue = sum(
-                int(order.get("subtotal", order.get("total", 0)) or 0)
-                for order in period_orders
-            )
             discounts = sum(int(order.get("loyalty_discount", 0) or 0) for order in period_orders)
             average_order = revenue / order_count if order_count else 0
             member_phones = {
@@ -465,7 +562,6 @@ elif page == "Admin":
             }
             points_earned = sum(int(order.get("points_earned", 0) or 0) for order in period_orders)
             points_redeemed = sum(int(order.get("points_redeemed", 0) or 0) for order in period_orders)
-
             kpi1, kpi2, kpi3, kpi4 = st.columns(4)
             kpi1.metric("Doanh thu thực nhận", money(revenue))
             kpi2.metric("Số đơn hàng", f"{order_count:,}")
@@ -475,7 +571,6 @@ elif page == "Admin":
             kpi5.metric("Giảm giá điểm thưởng", money(discounts))
             kpi6.metric("Điểm đã phát hành", f"{points_earned:,}")
             kpi7.metric("Điểm đã sử dụng", f"{points_redeemed:,}")
-
             st.divider()
             st.markdown("**Xu hướng doanh thu theo ngày**")
             daily_revenue = {}
@@ -493,7 +588,6 @@ elif page == "Admin":
                 st.line_chart(revenue_series)
             else:
                 st.info("Không có dữ liệu bán hàng trong khoảng thời gian đã chọn.")
-
             st.divider()
             st.markdown("**Món bán chạy và doanh thu theo món**")
             item_stats = {}
@@ -509,7 +603,6 @@ elif page == "Admin":
                     item_stats[name]["Số lượng"] += quantity
                     item_stats[name]["Doanh số trước giảm giá (VND)"] += line_revenue
                     category_stats[category] = category_stats.get(category, 0) + line_revenue
-
             if item_stats:
                 ranked_items = sorted(
                     item_stats.values(),
@@ -534,7 +627,6 @@ elif page == "Admin":
                 st.caption("Doanh số theo món là tổng giá niêm yết × số lượng, trước khi phân bổ ưu đãi điểm thưởng ở cấp đơn hàng. Doanh thu thực nhận ở KPI đã trừ ưu đãi.")
             else:
                 st.info("Chưa có sản phẩm nào được bán trong khoảng thời gian đã chọn.")
-
             st.divider()
             st.markdown("**Đơn hàng trong kỳ**")
             if period_orders:
@@ -563,7 +655,6 @@ elif page == "Admin":
                 )
             else:
                 st.info("Không có đơn hàng để xuất báo cáo.")
-
         with menu_tab:
             st.subheader("Danh sách thực đơn hiện tại")
             if menu:
@@ -579,7 +670,6 @@ elif page == "Admin":
                 st.dataframe(menu_rows, use_container_width=True, hide_index=True)
             else:
                 st.info("Thực đơn chưa có món nào.")
-
             st.divider()
             st.subheader("➕ Thêm món mới")
             with st.form("admin_add_menu"):
@@ -607,7 +697,6 @@ elif page == "Admin":
                         st.rerun()
                     except OSError as exc:
                         st.error(f"Không thể lưu menu: {exc}")
-
             st.divider()
             st.subheader("✏️ Chỉnh sửa tên món, danh mục và giá bán")
             if menu:
@@ -662,7 +751,6 @@ elif page == "Admin":
                             st.rerun()
                         except OSError as exc:
                             st.error(f"Không thể lưu thay đổi: {exc}")
-
                 with st.form("admin_delete_menu"):
                     confirm_delete = st.checkbox(f"Tôi xác nhận xóa món: {selected_item['name']}")
                     delete_item = st.form_submit_button("🗑️ Xóa món khỏi menu")
@@ -677,7 +765,6 @@ elif page == "Admin":
                             st.rerun()
                         except OSError as exc:
                             st.error(f"Không thể xóa món: {exc}")
-
         with orders_tab:
             st.subheader("Tra cứu đơn hàng và khách hàng")
             all_orders = sorted(
@@ -698,7 +785,6 @@ elif page == "Admin":
                 ]).casefold()
                 if not search_text or search_text in searchable:
                     filtered_orders.append(order)
-
             if not filtered_orders:
                 st.info("Không tìm thấy đơn hàng phù hợp.")
             else:
@@ -726,7 +812,6 @@ elif page == "Admin":
                     file_name="danh-sach-don-hang.csv",
                     mime="text/csv; charset=utf-8",
                 )
-
                 st.divider()
                 st.markdown("**Chi tiết từng đơn**")
                 for order in filtered_orders:
