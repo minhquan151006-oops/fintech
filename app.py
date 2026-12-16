@@ -539,6 +539,53 @@ with tab_overview:
         "Thu nhập kế hoạch là số bạn thiết lập, không đồng nghĩa với khoản thu đã ghi nhận hoặc số dư ngân hàng."
     )
 
+    st.subheader("💡 Gợi ý ngân sách thông minh")
+    budget_messages = []
+    for category in CATEGORIES:
+        actual = float(spent_by_category[category])
+        forecast = float(projected_by_category[category])
+        limit = float(caps[category])
+        if forecast > limit and actual <= limit:
+            budget_messages.append((
+                "warning",
+                f"{category}: theo tốc độ chi tiêu hiện tại, dự kiến cuối tháng sẽ vượt hạn mức khoảng {money(forecast - limit)}. Hãy cân nhắc giảm chi linh hoạt.",
+            ))
+        elif limit > 0 and forecast >= limit * 0.8 and actual <= limit:
+            budget_messages.append((
+                "notice",
+                f"{category}: dự kiến sử dụng {forecast / limit * 100:.0f}% hạn mức. Nên theo dõi các khoản chi còn lại.",
+            ))
+    total_caps = float(sum(caps.values()))
+    if total_caps > float(monthly_income):
+        budget_messages.append((
+            "warning",
+            f"Tổng hạn mức ({money(total_caps)}) cao hơn thu nhập kế hoạch ({money(monthly_income)}). Nên rà soát các khoản linh hoạt.",
+        ))
+    elif total_caps < float(monthly_income):
+        budget_messages.append((
+            "good",
+            f"Ngân sách đã phân bổ thấp hơn thu nhập kế hoạch {money(float(monthly_income) - total_caps)}. Có thể dành phần chênh lệch cho tiết kiệm hoặc dự phòng.",
+        ))
+    if projected_cash_flow < 0:
+        budget_messages.append((
+            "warning",
+            f"Dòng tiền dự kiến âm {money(abs(projected_cash_flow))}. Ưu tiên giảm chi chưa thiết yếu và rà soát các khoản định kỳ.",
+        ))
+    elif projected_cash_flow == 0:
+        budget_messages.append(("notice", "Thu nhập kế hoạch và chi tiêu dự kiến đang cân bằng; chưa có khoản dư dự kiến."))
+    else:
+        budget_messages.append((
+            "good",
+            f"Dự kiến còn {money(projected_cash_flow)} sau chi tiêu. Hãy ưu tiên chuyển một phần sang tiết kiệm khi nhận thu nhập.",
+        ))
+    for level, message in budget_messages:
+        if level == "warning":
+            st.warning(message)
+        elif level == "good":
+            st.success(message)
+        else:
+            st.info(message)
+
     # Cảnh báo vượt ngân sách cũng xuất hiện trên màn hình tổng quan.
     overview_overages = [
         (category, float(spent_by_category[category]), float(caps[category]))
