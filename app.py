@@ -1,6 +1,6 @@
 import calendar
-from datetime import date
 import os
+from datetime import date
 
 from google import genai
 from google.genai import types
@@ -9,11 +9,11 @@ import streamlit as st
 
 st.set_page_config(page_title="Quản lý tài chính cá nhân", page_icon="🎓", layout="wide")
 st.title("🎓 Quản lý tài chính cá nhân")
-st.caption("Theo dõi thu chi, lập ngân sách, dự báo dòng tiền và xây dựng kế hoạch tiết kiệm phù hợp.")
+st.caption("Theo dõi thu chi, kiểm soát hạn mức, dự báo dòng tiền và xây dựng kế hoạch tiết kiệm.")
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
-
 CATEGORIES = ["Ăn uống", "Đi lại", "Nhà ở", "Học tập", "Giải trí", "Sức khỏe", "Khác"]
+INCOME_SOURCES = ["Lương", "Làm thêm", "Kinh doanh", "Trợ cấp", "Lãi/thu nhập khác", "Khác"]
 ESSENTIAL_CATEGORIES = ["Ăn uống", "Đi lại", "Nhà ở", "Học tập", "Sức khỏe"]
 DEFAULT_CAPS = {
     "Ăn uống": 1_500_000,
@@ -62,30 +62,54 @@ def normalize_expenses_df(df) -> pd.DataFrame:
     if not isinstance(df, pd.DataFrame):
         return pd.DataFrame(columns=cols)
     out = df.copy()
-    if "Ngày" not in out.columns:
-        out["Ngày"] = date.today()
-    for col, default in [("Danh mục", "Khác"), ("Số tiền", 0.0), ("Ghi chú", "")]:
+    defaults = {"Ngày": date.today(), "Danh mục": "Khác", "Số tiền": 0.0, "Ghi chú": ""}
+    for col, default in defaults.items():
         if col not in out.columns:
             out[col] = default
     out = out[cols]
     if out.empty:
         return pd.DataFrame(columns=cols)
-
     parsed_dates = pd.to_datetime(out["Ngày"], errors="coerce").dt.date
     out["Ngày"] = [d if pd.notna(d) else date.today() for d in parsed_dates]
     out["Danh mục"] = out["Danh mục"].apply(lambda c: c if c in CATEGORIES else "Khác")
     out["Số tiền"] = pd.to_numeric(out["Số tiền"], errors="coerce").fillna(0.0).clip(lower=0.0)
     out["Ghi chú"] = out["Ghi chú"].fillna("").astype(str)
-    # Loại bỏ các dòng trống hoàn toàn do người dùng thêm dòng rỗng trong data_editor
-    mask_keep = ~((out["Số tiền"] == 0.0) & (out["Ghi chú"].str.strip() == ""))
-    out = out[mask_keep].reset_index(drop=True)
-    return out
+    out = out[~((out["Số tiền"] == 0.0) & (out["Ghi chú"].str.strip() == ""))]
+    return out.reset_index(drop=True)
+
+
+def normalize_incomes_df(df) -> pd.DataFrame:
+    cols = ["Ngày", "Nguồn thu", "Số tiền", "Ghi chú"]
+    if not isinstance(df, pd.DataFrame):
+        return pd.DataFrame(columns=cols)
+    out = df.copy()
+    defaults = {"Ngày": date.today(), "Nguồn thu": "Khác", "Số tiền": 0.0, "Ghi chú": ""}
+    for col, default in defaults.items():
+        if col not in out.columns:
+            out[col] = default
+    out = out[cols]
+    if out.empty:
+        return pd.DataFrame(columns=cols)
+    parsed_dates = pd.to_datetime(out["Ngày"], errors="coerce").dt.date
+    out["Ngày"] = [d if pd.notna(d) else date.today() for d in parsed_dates]
+    out["Nguồn thu"] = out["Nguồn thu"].apply(lambda c: c if c in INCOME_SOURCES else "Khác")
+    out["Số tiền"] = pd.to_numeric(out["Số tiền"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    out["Ghi chú"] = out["Ghi chú"].fillna("").astype(str)
+    out = out[~((out["Số tiền"] == 0.0) & (out["Ghi chú"].str.strip() == ""))]
+    return out.reset_index(drop=True)
+
+
+def in_selected_month(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
+    if df.empty:
+        return df.copy()
+    return df[(df["Ngày"] >= start) & (df["Ngày"] <= end)].copy()
 
 
 def build_finance_context(
     monthly_income: float,
     caps: dict,
     selected_month_str: str,
+    total_income: float,
     total_spending: float,
     projected_spending: float,
     projected_cash_flow: float,
@@ -95,12 +119,13 @@ def build_finance_context(
 ) -> str:
     lines = [
         f"THÁNG PHÂN TÍCH: {selected_month_str}",
-        f"Thu nhập hàng tháng: {money(monthly_income)}",
+        f"Thu nhập kế hoạch hàng tháng: {money(monthly_income)}",
+        f"Thu đã ghi nhận: {money(total_income)}",
         f"Đã chi đến nay: {money(total_spending)}",
         f"Chi tiêu dự kiến cuối tháng: {money(projected_spending)}",
         f"Dòng tiền dự kiến cuối tháng: {money(projected_cash_flow)}",
         f"Mục tiêu quỹ khẩn cấp (3 tháng chi thiết yếu): {money(emergency_fund_target)} (Hiện có: {money(current_emergency_fund)})",
-        "CHI TIÊU ĐÃ GHI NHẬN & HẠN MỨC THEO DANH MỤC:",
+        "CHI TIÊU ĐÃ GHI NHẬN VÀ HẠN MỨC THEO DANH MỤC:",
     ]
     for cat in CATEGORIES:
         lines.append(f"- {cat}: Đã chi {money(spent_by_category.get(cat, 0.0))} / Hạn mức {money(caps.get(cat, 0))}")
@@ -110,7 +135,7 @@ def build_finance_context(
 def ask_gemini_chatbot(messages: list, context_text: str) -> str:
     client = get_ai_client()
     if client is None:
-        return "Chưa cấu hình khóa API (`GOOGLE_API_KEY` hoặc `GEMINI_API_KEY`) trong Streamlit Secrets hoặc biến môi trường."
+        return "Chưa cấu hình khóa API (GOOGLE_API_KEY hoặc GEMINI_API_KEY) trong Streamlit Secrets hoặc biến môi trường."
 
     system_instruction = (
         "Bạn là trợ lý tài chính cá nhân thân thiện, thực tế, trả lời ngắn gọn, dễ hiểu bằng tiếng Việt. "
@@ -118,17 +143,14 @@ def ask_gemini_chatbot(messages: list, context_text: str) -> str:
         "không đưa ra lời khuyên đầu tư chứng khoán/tài sản cụ thể.\n\n"
         + context_text
     )
-
     contents = []
     for msg in messages[-12:]:
         role = "user" if msg.get("role") == "user" else "model"
         text = str(msg.get("content", "")).strip()
         if text:
             contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
-
     if not contents:
         return "Bạn muốn mình hỗ trợ phân tích ngân sách hay kế hoạch tiết kiệm nào?"
-
     try:
         response = client.models.generate_content(
             model=GEMINI_MODEL,
@@ -143,81 +165,175 @@ def ask_gemini_chatbot(messages: list, context_text: str) -> str:
         return f"Không thể kết nối trợ lý AI lúc này: {exc}"
 
 
+# Dữ liệu giao dịch cũ được giữ nguyên; bổ sung sổ ghi nhận các khoản thu.
 if "expenses" not in st.session_state:
     st.session_state.expenses = pd.DataFrame(columns=["Ngày", "Danh mục", "Số tiền", "Ghi chú"])
+if "incomes" not in st.session_state:
+    st.session_state.incomes = pd.DataFrame(columns=["Ngày", "Nguồn thu", "Số tiền", "Ghi chú"])
 if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = [
         {
             "role": "assistant",
-            "content": "Chào bạn! Mình có thể giúp bạn rà soát hạn mức chi tiêu, dự báo dòng tiền cuối tháng và lên kế hoạch quỹ khẩn cấp/tiết kiệm.",
+            "content": "Chào bạn! Mình có thể giúp bạn rà soát hạn mức chi tiêu, dự báo dòng tiền cuối tháng và lên kế hoạch tiết kiệm.",
         }
     ]
 
 expenses = normalize_expenses_df(st.session_state.expenses)
+incomes = normalize_incomes_df(st.session_state.incomes)
 st.session_state.expenses = expenses
+st.session_state.incomes = incomes
 
-with st.sidebar:
-    page = st.radio("Điều hướng", ["Tổng quan & Chi tiêu", "Trợ lý AI"], key="finance_nav")
-    st.divider()
-    st.header("⚙️ Thiết lập tài chính")
-    monthly_income = st.number_input("Thu nhập hàng tháng (VND)", min_value=0, value=5_000_000, step=100_000)
-    st.caption("Nhập tổng thu nhập dự kiến trong một tháng.")
-    st.subheader("Hạn mức chi tiêu")
-    caps = {}
-    for category in CATEGORIES:
-        caps[category] = st.number_input(
-            f"{category} (VND)",
+# Chọn tháng ở ngoài các tab để cả tổng quan và bảng cân đối luôn dùng cùng một kỳ.
+selected_month = st.date_input(
+    "Tháng báo cáo",
+    value=date.today(),
+    max_value=date.today(),
+    key="report_month",
+    help="Chọn một ngày bất kỳ trong tháng cần xem báo cáo.",
+)
+month_start = date(selected_month.year, selected_month.month, 1)
+days_in_month = calendar.monthrange(selected_month.year, selected_month.month)[1]
+month_end = date(selected_month.year, selected_month.month, days_in_month)
+is_current_month = selected_month.year == date.today().year and selected_month.month == date.today().month
+elapsed_days = date.today().day if is_current_month else days_in_month
+analysis_end = date.today() if is_current_month else month_end
+
+month_expenses = in_selected_month(expenses, month_start, month_end)
+month_incomes = in_selected_month(incomes, month_start, month_end)
+spent_by_category = (
+    month_expenses.groupby("Danh mục")["Số tiền"].sum().reindex(CATEGORIES, fill_value=0.0)
+    if not month_expenses.empty
+    else pd.Series({category: 0.0 for category in CATEGORIES}, dtype=float)
+)
+income_by_source = (
+    month_incomes.groupby("Nguồn thu")["Số tiền"].sum().reindex(INCOME_SOURCES, fill_value=0.0)
+    if not month_incomes.empty
+    else pd.Series({source: 0.0 for source in INCOME_SOURCES}, dtype=float)
+)
+total_spending = float(spent_by_category.sum())
+total_income = float(income_by_source.sum())
+
+tab_overview, tab_transactions, tab_ai = st.tabs(
+    ["📊 Tổng quan", "🧾 Giao dịch & Hạn mức", "🤖 Trợ lý AI"]
+)
+
+# Khai báo thiết lập và xử lý giao dịch trước để dữ liệu sẵn sàng cho các tab báo cáo.
+with tab_transactions:
+    st.subheader("⚙️ Thu nhập kế hoạch và hạn mức tháng")
+    settings_col1, settings_col2 = st.columns([1, 2])
+    with settings_col1:
+        monthly_income = st.number_input(
+            "Thu nhập dự kiến hàng tháng (VND)",
             min_value=0,
-            value=DEFAULT_CAPS[category],
-            step=50_000,
-            key=f"budget_{category}",
+            value=5_000_000,
+            step=100_000,
+            key="monthly_income_plan",
         )
-
-if page == "Tổng quan & Chi tiêu":
-    st.subheader("🧾 Ghi nhận chi tiêu")
-    with st.form("expense_entry_form", clear_on_submit=True):
-        entry_col1, entry_col2 = st.columns(2)
-        with entry_col1:
-            expense_date = st.date_input("Ngày chi tiêu", value=date.today(), max_value=date.today())
-            expense_category = st.selectbox("Danh mục", CATEGORIES)
-        with entry_col2:
-            expense_amount = st.number_input("Số tiền (VND)", min_value=0, value=100_000, step=50_000)
-            expense_note = st.text_input("Ghi chú", placeholder="Ví dụ: tiền ăn trưa")
-        add_expense = st.form_submit_button("➕ Thêm chi tiêu", type="primary", use_container_width=True)
-
-    if add_expense:
-        if expense_amount <= 0:
-            st.warning("Số tiền chi tiêu phải lớn hơn 0.")
-        else:
-            new_row = pd.DataFrame([{
-                "Ngày": expense_date,
-                "Danh mục": expense_category,
-                "Số tiền": float(expense_amount),
-                "Ghi chú": str(expense_note or ""),
-            }])
-            updated_df = normalize_expenses_df(pd.concat([expenses, new_row], ignore_index=True))
-            st.session_state.expenses = updated_df
-            st.session_state.pop("expense_editor", None)
-            st.success("Đã lưu khoản chi tiêu.")
-            st.rerun()
+        st.caption("Dùng làm cơ sở dự báo dòng tiền. Hãy nhập các khoản thu thực tế ở phần bên dưới để theo dõi Tổng thu.")
+    with settings_col2:
+        cap_cols = st.columns(4)
+        caps = {}
+        for idx, category in enumerate(CATEGORIES):
+            with cap_cols[idx % 4]:
+                caps[category] = st.number_input(
+                    f"Hạn mức {category} (VND)",
+                    min_value=0,
+                    value=DEFAULT_CAPS[category],
+                    step=50_000,
+                    key=f"budget_{category}",
+                )
 
     st.divider()
-    st.subheader("📅 Báo cáo tháng")
-    selected_month = st.date_input("Chọn tháng cần phân tích", value=date.today(), max_value=date.today(), key="report_month")
-    month_start = date(selected_month.year, selected_month.month, 1)
-    days_in_month = calendar.monthrange(selected_month.year, selected_month.month)[1]
-    month_end = date(selected_month.year, selected_month.month, days_in_month)
-    current_month = selected_month.year == date.today().year and selected_month.month == date.today().month
-    elapsed_days = date.today().day if current_month else days_in_month
-    analysis_end = date.today() if current_month else month_end
+    st.subheader("➕ Ghi nhận giao dịch")
+    income_col, expense_col = st.columns(2)
+    with income_col:
+        st.markdown("**🟢 Thêm khoản thu**")
+        with st.form("income_entry_form", clear_on_submit=True):
+            income_date = st.date_input("Ngày nhận tiền", value=date.today(), max_value=date.today(), key="income_date")
+            income_source = st.selectbox("Nguồn thu", INCOME_SOURCES, key="income_source")
+            income_amount = st.number_input("Số tiền thu (VND)", min_value=0, value=1_000_000, step=50_000, key="income_amount")
+            income_note = st.text_input("Ghi chú khoản thu", placeholder="Ví dụ: lương tháng 12", key="income_note")
+            add_income = st.form_submit_button("Lưu khoản thu", type="primary", use_container_width=True)
+        if add_income:
+            if income_amount <= 0:
+                st.warning("Số tiền thu phải lớn hơn 0.")
+            else:
+                new_income = pd.DataFrame([{
+                    "Ngày": income_date,
+                    "Nguồn thu": income_source,
+                    "Số tiền": float(income_amount),
+                    "Ghi chú": str(income_note or ""),
+                }])
+                st.session_state.incomes = normalize_incomes_df(
+                    pd.concat([incomes, new_income], ignore_index=True)
+                )
+                st.session_state["transaction_flash"] = ("success", "Đã lưu khoản thu.")
+                st.rerun()
 
-    if expenses.empty:
-        month_expenses = expenses.copy()
-    else:
-        month_expenses = expenses[
-            (expenses["Ngày"] >= month_start) & (expenses["Ngày"] <= month_end)
-        ].copy()
+    with expense_col:
+        st.markdown("**🔴 Thêm khoản chi**")
+        with st.form("expense_entry_form", clear_on_submit=True):
+            expense_date = st.date_input("Ngày thanh toán", value=date.today(), max_value=date.today(), key="expense_date")
+            expense_category = st.selectbox("Danh mục chi", CATEGORIES, key="expense_category")
+            expense_amount = st.number_input("Số tiền chi (VND)", min_value=0, value=100_000, step=50_000, key="expense_amount")
+            expense_note = st.text_input("Ghi chú khoản chi", placeholder="Ví dụ: tiền ăn trưa", key="expense_note")
+            add_expense = st.form_submit_button("Lưu khoản chi", type="primary", use_container_width=True)
+        if add_expense:
+            if expense_amount <= 0:
+                st.warning("Số tiền chi phải lớn hơn 0.")
+            else:
+                new_expense = pd.DataFrame([{
+                    "Ngày": expense_date,
+                    "Danh mục": expense_category,
+                    "Số tiền": float(expense_amount),
+                    "Ghi chú": str(expense_note or ""),
+                }])
+                updated_expenses = normalize_expenses_df(pd.concat([expenses, new_expense], ignore_index=True))
+                st.session_state.expenses = updated_expenses
+                if month_start <= expense_date <= month_end:
+                    spent_after = float(
+                        updated_expenses[
+                            (updated_expenses["Ngày"] >= month_start)
+                            & (updated_expenses["Ngày"] <= month_end)
+                            & (updated_expenses["Danh mục"] == expense_category)
+                        ]["Số tiền"].sum()
+                    )
+                    limit = float(caps[expense_category])
+                    if spent_after > limit:
+                        exceeded = spent_after - limit
+                        flash = (
+                            "warning",
+                            f"Giao dịch đã được lưu, nhưng danh mục {expense_category} vượt hạn mức "
+                            f"{money(exceeded)} (đã chi {money(spent_after)} / hạn mức {money(limit)}).",
+                        )
+                    elif limit > 0 and spent_after >= limit * 0.8:
+                        flash = (
+                            "warning",
+                            f"Giao dịch đã được lưu. Danh mục {expense_category} đã sử dụng "
+                            f"{spent_after / limit * 100:.0f}% hạn mức.",
+                        )
+                    else:
+                        flash = ("success", "Đã lưu khoản chi.")
+                    st.session_state["transaction_flash"] = flash
+                else:
+                    st.session_state["transaction_flash"] = ("success", "Đã lưu khoản chi.")
+                st.rerun()
 
+    flash_message = st.session_state.pop("transaction_flash", None)
+    if flash_message:
+        level, message = flash_message
+        if level == "warning":
+            st.warning(message)
+        else:
+            st.success(message)
+
+    # Tính lại số liệu sau thao tác nhập/chỉnh sửa để bảng cân đối luôn cập nhật.
+    expenses = normalize_expenses_df(st.session_state.expenses)
+    incomes = normalize_incomes_df(st.session_state.incomes)
+    st.session_state.expenses = expenses
+    st.session_state.incomes = incomes
+    month_expenses = in_selected_month(expenses, month_start, month_end)
+    month_incomes = in_selected_month(incomes, month_start, month_end)
     spent_by_category = (
         month_expenses.groupby("Danh mục")["Số tiền"].sum().reindex(CATEGORIES, fill_value=0.0)
         if not month_expenses.empty
@@ -225,103 +341,186 @@ if page == "Tổng quan & Chi tiêu":
     )
     total_spending = float(spent_by_category.sum())
 
-    # For the current month, extrapolate the month-to-date spending pace to month-end.
-    # For a completed month, use the actual total.
-    projection_factor = days_in_month / max(elapsed_days, 1) if current_month else 1.0
+    st.divider()
+    st.subheader(f"⚖️ Bảng cân đối chi tiêu tháng {month_label(selected_month)}")
+    budget_rows = []
+    over_budget_categories = []
+    for category in CATEGORIES:
+        limit = float(caps[category])
+        spent = float(spent_by_category.get(category, 0.0))
+        remaining = limit - spent
+        usage = (spent / limit * 100) if limit > 0 else (100.0 if spent > 0 else 0.0)
+        if spent > limit:
+            status = "Vượt hạn mức"
+            over_budget_categories.append((category, spent, limit, spent - limit))
+        elif limit > 0 and usage >= 80:
+            status = "Sắp chạm hạn mức"
+        elif limit == 0:
+            status = "Chưa đặt hạn mức"
+        else:
+            status = "Trong hạn mức"
+        budget_rows.append({
+            "Danh mục": category,
+            "Hạn mức (VND)": limit,
+            "Đã chi (VND)": spent,
+            "Còn lại (VND)": remaining,
+            "Đã sử dụng (%)": round(usage, 1),
+            "Trạng thái": status,
+        })
+    budget_df = pd.DataFrame(budget_rows)
+    st.dataframe(
+        budget_df,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Hạn mức (VND)": st.column_config.NumberColumn(format="%d"),
+            "Đã chi (VND)": st.column_config.NumberColumn(format="%d"),
+            "Còn lại (VND)": st.column_config.NumberColumn(format="%d"),
+            "Đã sử dụng (%)": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.1f%%"),
+        },
+    )
+    if over_budget_categories:
+        for category, spent, limit, excess in over_budget_categories:
+            st.error(
+                f"⚠️ {category}: đã chi {money(spent)}, vượt hạn mức {money(limit)} "
+                f"một khoản {money(excess)}."
+            )
+    else:
+        near_limit = [row for row in budget_rows if row["Trạng thái"] == "Sắp chạm hạn mức"]
+        if near_limit:
+            names = ", ".join(row["Danh mục"] for row in near_limit)
+            st.warning(f"Các danh mục sắp chạm hạn mức (đã sử dụng ít nhất 80%): {names}.")
+        else:
+            st.success("Các khoản chi đang nằm trong hạn mức đã thiết lập.")
+
+    st.divider()
+    st.subheader("📚 Sổ giao dịch")
+    st.caption("Bạn có thể sửa trực tiếp hoặc xóa dòng trong bảng. Thay đổi sẽ cập nhật vào tổng quan và bảng cân đối.")
+    ledger_income_col, ledger_expense_col = st.columns(2)
+    with ledger_income_col:
+        st.markdown("**Khoản thu đã ghi nhận**")
+        if incomes.empty:
+            st.info("Chưa có khoản thu nào.")
+        else:
+            edited_incomes = st.data_editor(
+                incomes,
+                num_rows="dynamic",
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "Ngày": st.column_config.DateColumn("Ngày", format="DD/MM/YYYY"),
+                    "Nguồn thu": st.column_config.SelectboxColumn("Nguồn thu", options=INCOME_SOURCES),
+                    "Số tiền": st.column_config.NumberColumn("Số tiền (VND)", min_value=0, step=1000),
+                    "Ghi chú": st.column_config.TextColumn("Ghi chú"),
+                },
+                key="income_editor",
+            )
+            cleaned_incomes = normalize_incomes_df(edited_incomes)
+            if not cleaned_incomes.equals(incomes):
+                st.session_state.incomes = cleaned_incomes
+                st.rerun()
+    with ledger_expense_col:
+        st.markdown("**Khoản chi đã ghi nhận**")
+        if expenses.empty:
+            st.info("Chưa có khoản chi nào.")
+        else:
+            edited_expenses = st.data_editor(
+                expenses,
+                num_rows="dynamic",
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "Ngày": st.column_config.DateColumn("Ngày", format="DD/MM/YYYY"),
+                    "Danh mục": st.column_config.SelectboxColumn("Danh mục", options=CATEGORIES),
+                    "Số tiền": st.column_config.NumberColumn("Số tiền (VND)", min_value=0, step=1000),
+                    "Ghi chú": st.column_config.TextColumn("Ghi chú"),
+                },
+                key="expense_editor",
+            )
+            cleaned_expenses = normalize_expenses_df(edited_expenses)
+            if not cleaned_expenses.equals(expenses):
+                st.session_state.expenses = cleaned_expenses
+                st.rerun()
+
+
+with tab_overview:
+    # Lấy số liệu sau khi tab giao dịch đã khai báo thu nhập kế hoạch và hạn mức.
+    expenses = normalize_expenses_df(st.session_state.expenses)
+    incomes = normalize_incomes_df(st.session_state.incomes)
+    month_expenses = in_selected_month(expenses, month_start, month_end)
+    month_incomes = in_selected_month(incomes, month_start, month_end)
+    spent_by_category = (
+        month_expenses.groupby("Danh mục")["Số tiền"].sum().reindex(CATEGORIES, fill_value=0.0)
+        if not month_expenses.empty
+        else pd.Series({category: 0.0 for category in CATEGORIES}, dtype=float)
+    )
+    income_by_source = (
+        month_incomes.groupby("Nguồn thu")["Số tiền"].sum().reindex(INCOME_SOURCES, fill_value=0.0)
+        if not month_incomes.empty
+        else pd.Series({source: 0.0 for source in INCOME_SOURCES}, dtype=float)
+    )
+    total_spending = float(spent_by_category.sum())
+    total_income = float(income_by_source.sum())
+
+    projection_factor = days_in_month / max(elapsed_days, 1) if is_current_month else 1.0
     projected_by_category = spent_by_category.astype(float) * projection_factor
     projected_spending = float(projected_by_category.sum())
     projected_cash_flow = float(monthly_income) - projected_spending
+    actual_balance = total_income - total_spending
     projected_surplus = max(projected_cash_flow, 0.0)
 
-    metric1, metric2, metric3, metric4 = st.columns(4)
-    metric1.metric("Thu nhập tháng", money(monthly_income))
-    metric2.metric("Đã chi đến nay", money(total_spending))
+    st.subheader(f"📌 Tình hình tài chính tháng {month_label(selected_month)}")
+    metric1, metric2, metric3 = st.columns(3)
+    metric1.metric("🟢 Tổng thu đã ghi nhận", money(total_income), help="Tổng các khoản thu bạn đã nhập trong tháng.")
+    metric2.metric("🔴 Tổng chi đã ghi nhận", money(total_spending), help="Tổng các khoản chi bạn đã nhập trong tháng.")
     metric3.metric(
-        "Dòng tiền dự kiến cuối tháng",
-        money(projected_cash_flow),
-        delta="Thặng dư" if projected_cash_flow >= 0 else "Thâm hụt",
-        delta_color="normal" if projected_cash_flow >= 0 else "inverse",
+        "⚖️ Số dư thu - chi thực tế",
+        money(actual_balance),
+        delta="Thặng dư" if actual_balance >= 0 else "Thâm hụt",
+        delta_color="normal" if actual_balance >= 0 else "inverse",
+        help="Tổng thu thực tế đã ghi nhận trừ tổng chi thực tế đã ghi nhận.",
     )
-    metric4.metric("Tỷ lệ tiết kiệm dự kiến", f"{(projected_surplus / monthly_income * 100) if monthly_income else 0:.1f}%")
 
-    st.subheader("📊 Biểu đồ chi tiêu")
-    chart_col1, chart_col2 = st.columns(2)
-    with chart_col1:
-        st.markdown("**Thực chi, hạn mức và dự phóng theo danh mục**")
-        budget_chart = pd.DataFrame({
-            "Đã chi": spent_by_category,
-            "Hạn mức": pd.Series(caps, dtype=float),
-            "Dự phóng cuối tháng": projected_by_category,
-        })
-        st.bar_chart(budget_chart, use_container_width=True)
-    with chart_col2:
-        st.markdown("**Chi tiêu lũy kế trong tháng**")
+    st.subheader("📊 Biểu đồ thu nhập và chi tiêu")
+    chart_income, chart_expense = st.columns(2)
+    with chart_income:
+        st.markdown("**Cơ cấu tổng thu theo nguồn**")
+        income_chart = income_by_source[income_by_source > 0].sort_values(ascending=False)
+        if not income_chart.empty:
+            st.bar_chart(income_chart.to_frame(name="Thu nhập (VND)"), use_container_width=True)
+        else:
+            st.info("Chưa có khoản thu nào trong tháng. Hãy ghi nhận thu nhập tại tab Giao dịch & Hạn mức.")
+    with chart_expense:
+        st.markdown("**Cơ cấu tổng chi theo danh mục**")
+        expense_chart = spent_by_category[spent_by_category > 0].sort_values(ascending=False)
+        if not expense_chart.empty:
+            st.bar_chart(expense_chart.to_frame(name="Chi tiêu (VND)"), use_container_width=True)
+        else:
+            st.info("Chưa có khoản chi nào trong tháng.")
+
+    trend_col, budget_col = st.columns(2)
+    with trend_col:
+        st.markdown("**Xu hướng chi tiêu lũy kế**")
         if not month_expenses.empty:
             trend_source = month_expenses.assign(Ngày=pd.to_datetime(month_expenses["Ngày"]))
             daily = trend_source.groupby("Ngày")["Số tiền"].sum()
             date_index = pd.date_range(month_start, analysis_end, freq="D")
-            trend = daily.reindex(date_index, fill_value=0.0).cumsum().to_frame(name="Chi tiêu lũy kế")
+            trend = daily.reindex(date_index, fill_value=0.0).cumsum().to_frame(name="Chi tiêu lũy kế (VND)")
             st.line_chart(trend, use_container_width=True)
         else:
-            st.info("Chưa có dữ liệu để vẽ biểu đồ xu hướng chi tiêu cho tháng này.")
+            st.info("Biểu đồ sẽ hiển thị khi bạn có giao dịch chi tiêu.")
+    with budget_col:
+        st.markdown("**Thực chi so với hạn mức**")
+        budget_comparison = pd.DataFrame({
+            "Đã chi": spent_by_category,
+            "Hạn mức": pd.Series(caps, dtype=float),
+        })
+        st.bar_chart(budget_comparison, use_container_width=True)
 
-    st.subheader("💡 Gợi ý ngân sách thông minh")
-    budget_messages = []
-    for category in CATEGORIES:
-        actual = float(spent_by_category[category])
-        forecast = float(projected_by_category[category])
-        limit = float(caps[category])
-        if forecast > limit:
-            over = forecast - limit
-            budget_messages.append((
-                "warning",
-                f"**{category}:** dự kiến vượt hạn mức khoảng **{money(over)}**. Hãy giảm chi tiêu linh hoạt hoặc điều chỉnh hạn mức nếu đây là khoản cần thiết.",
-            ))
-        elif limit > 0 and forecast >= limit * 0.8:
-            remaining_limit = max(limit - actual, 0.0)
-            budget_messages.append((
-                "notice",
-                f"**{category}:** đã sử dụng gần hết ngân sách. Hạn mức còn lại theo số thực chi là **{money(remaining_limit)}**.",
-            ))
-    if sum(caps.values()) > monthly_income:
-        budget_messages.append((
-            "warning",
-            f"Tổng các hạn mức (**{money(sum(caps.values()))}**) cao hơn thu nhập (**{money(monthly_income)}**). Nên điều chỉnh giảm các khoản linh hoạt như giải trí và Khác trước.",
-        ))
-    elif sum(caps.values()) < monthly_income:
-        budget_messages.append((
-            "good",
-            f"Ngân sách đã phân bổ thấp hơn thu nhập **{money(monthly_income - sum(caps.values()))}**. Có thể dành phần chênh lệch này cho tiết kiệm hoặc mục tiêu tài chính.",
-        ))
-
-    if projected_cash_flow < 0:
-        budget_messages.append((
-            "warning",
-            f"Dựa trên tốc độ chi tiêu hiện tại, tháng này có thể thâm hụt khoảng **{money(abs(projected_cash_flow))}**. Tạm hoãn chi tiêu không thiết yếu và rà soát các khoản định kỳ.",
-        ))
-    elif projected_cash_flow == 0:
-        budget_messages.append(("notice", "Dự báo thu nhập và chi tiêu cân bằng; chưa có khoản dư để tiết kiệm hoặc đầu tư."))
-    else:
-        budget_messages.append((
-            "good",
-            f"Dự kiến còn **{money(projected_surplus)}** sau chi tiêu. Hãy chuyển khoản tiết kiệm ngay khi nhận thu nhập thay vì đợi đến cuối tháng.",
-        ))
-
-    if budget_messages:
-        for level, message in budget_messages:
-            if level == "warning":
-                st.warning(message)
-            elif level == "good":
-                st.success(message)
-            else:
-                st.info(message)
-    else:
-        st.info("Thêm chi tiêu để nhận gợi ý điều chỉnh ngân sách theo thói quen thực tế.")
-
-    st.subheader("📈 Dự báo dòng tiền cuối tháng")
-    forecast_col1, forecast_col2 = st.columns([1, 2])
-    with forecast_col1:
-        st.metric("Thu nhập dự kiến", money(monthly_income))
+    st.subheader("🔮 Dự báo dòng tiền cuối tháng")
+    forecast_left, forecast_right = st.columns([1, 2])
+    with forecast_left:
+        st.metric("Thu nhập kế hoạch", money(monthly_income))
         st.metric("Chi tiêu dự kiến", money(projected_spending))
         st.metric(
             "Số dư dự kiến",
@@ -329,29 +528,45 @@ if page == "Tổng quan & Chi tiêu":
             delta="Dương" if projected_cash_flow >= 0 else "Âm",
             delta_color="normal" if projected_cash_flow >= 0 else "inverse",
         )
-    with forecast_col2:
+    with forecast_right:
         forecast_chart = pd.DataFrame(
-            {"Số tiền": [monthly_income, projected_spending, projected_cash_flow]},
-            index=["Thu nhập", "Chi tiêu dự kiến", "Số dư dự kiến"],
+            {"Số tiền (VND)": [monthly_income, projected_spending, projected_cash_flow]},
+            index=["Thu nhập kế hoạch", "Chi tiêu dự kiến", "Số dư dự kiến"],
         )
         st.bar_chart(forecast_chart, use_container_width=True)
-    st.caption("Dự báo tháng hiện tại giả định tốc độ chi tiêu bình quân mỗi ngày giữ nguyên đến cuối tháng. Đây là ước tính, không phải số dư tài khoản ngân hàng theo thời gian thực.")
+    st.caption(
+        "Dự báo tháng hiện tại giả định tốc độ chi tiêu bình quân mỗi ngày giữ nguyên đến cuối tháng. "
+        "Thu nhập kế hoạch là số bạn thiết lập, không đồng nghĩa với khoản thu đã ghi nhận hoặc số dư ngân hàng."
+    )
 
-    st.subheader("🌱 Định hướng tiết kiệm và đầu tư trong tương lai")
-    st.write("Phần gợi ý này sử dụng dòng tiền dự kiến để đề xuất thứ tự ưu tiên. Các con số là kế hoạch tham khảo, không phải khuyến nghị mua sản phẩm đầu tư cụ thể.")
+    # Cảnh báo vượt ngân sách cũng xuất hiện trên màn hình tổng quan.
+    overview_overages = [
+        (category, float(spent_by_category[category]), float(caps[category]))
+        for category in CATEGORIES
+        if float(spent_by_category[category]) > float(caps[category])
+    ]
+    if overview_overages:
+        st.subheader("🚨 Cảnh báo ngân sách")
+        for category, spent, limit in overview_overages:
+            st.warning(
+                f"{category}: đã chi {money(spent)}, vượt hạn mức {money(limit)} "
+                f"{money(spent - limit)}."
+            )
+
+    st.subheader("🌱 Kế hoạch tiết kiệm và quỹ khẩn cấp")
     goal_col1, goal_col2, goal_col3 = st.columns(3)
     with goal_col1:
-        saving_goal = st.number_input("Mục tiêu tiết kiệm (VND)", min_value=0, value=12_000_000, step=500_000)
+        saving_goal = st.number_input("Mục tiêu tiết kiệm (VND)", min_value=0, value=12_000_000, step=500_000, key="saving_goal")
     with goal_col2:
-        current_goal_savings = st.number_input("Đã tích lũy cho mục tiêu (VND)", min_value=0, value=0, step=100_000)
+        current_goal_savings = st.number_input("Đã tích lũy cho mục tiêu (VND)", min_value=0, value=0, step=100_000, key="current_goal_savings")
     with goal_col3:
-        goal_months = st.number_input("Thời gian đạt mục tiêu (tháng)", min_value=1, value=12, step=1)
+        goal_months = st.number_input("Thời gian đạt mục tiêu (tháng)", min_value=1, value=12, step=1, key="goal_months")
 
     fund_col1, fund_col2 = st.columns(2)
     with fund_col1:
-        current_emergency_fund = st.number_input("Quỹ khẩn cấp hiện có (VND)", min_value=0, value=0, step=100_000)
+        current_emergency_fund = st.number_input("Quỹ khẩn cấp hiện có (VND)", min_value=0, value=0, step=100_000, key="current_emergency_fund")
     with fund_col2:
-        risk_profile = st.selectbox("Mức độ chấp nhận rủi ro đầu tư", ["Thận trọng", "Cân bằng", "Tăng trưởng"])
+        risk_profile = st.selectbox("Mức độ chấp nhận rủi ro", ["Thận trọng", "Cân bằng", "Tăng trưởng"], key="risk_profile")
 
     essential_monthly_cost = float(projected_by_category.reindex(ESSENTIAL_CATEGORIES, fill_value=0.0).sum())
     emergency_fund_target = essential_monthly_cost * 3
@@ -359,14 +574,16 @@ if page == "Tổng quan & Chi tiêu":
     goal_gap = max(saving_goal - current_goal_savings, 0.0)
     goal_monthly_target = goal_gap / goal_months if goal_months else 0.0
 
-    st.markdown("**Sức khỏe tài chính và mục tiêu**")
     fund_metric1, fund_metric2, fund_metric3 = st.columns(3)
     fund_metric1.metric("Mục tiêu quỹ khẩn cấp (3 tháng)", money(emergency_fund_target))
     fund_metric2.metric("Còn thiếu quỹ khẩn cấp", money(emergency_fund_gap))
-    fund_metric3.metric("Cần dành cho mục tiêu mỗi tháng", money(goal_monthly_target))
+    fund_metric3.metric("Cần tiết kiệm mỗi tháng", money(goal_monthly_target))
 
     if projected_cash_flow <= 0:
-        st.warning("Chưa nên phân bổ tiền cho đầu tư khi dòng tiền dự kiến không dương. Ưu tiên cân bằng ngân sách, giảm khoản chi chưa thiết yếu và xử lý các khoản nợ lãi suất cao trước.")
+        st.warning(
+            "Dòng tiền dự kiến chưa dương. Ưu tiên cân bằng ngân sách, giảm chi không thiết yếu "
+            "và xử lý các khoản nợ lãi suất cao trước khi phân bổ cho đầu tư."
+        )
         allocation = {
             "Bổ sung quỹ khẩn cấp": 0.0,
             "Mục tiêu tiết kiệm": 0.0,
@@ -377,111 +594,79 @@ if page == "Tổng quan & Chi tiêu":
         emergency_allocation = min(projected_surplus, emergency_fund_gap)
         remaining_after_fund = max(projected_surplus - emergency_allocation, 0.0)
         goal_allocation = min(remaining_after_fund * 0.5, goal_monthly_target)
-        investment_allocation = 0.0
-        flexible_allocation = max(remaining_after_fund - goal_allocation, 0.0)
         allocation = {
             "Bổ sung quỹ khẩn cấp": emergency_allocation,
             "Mục tiêu tiết kiệm": goal_allocation,
-            "Đầu tư dài hạn": investment_allocation,
-            "Dự phòng linh hoạt": flexible_allocation,
+            "Đầu tư dài hạn": 0.0,
+            "Dự phòng linh hoạt": max(remaining_after_fund - goal_allocation, 0.0),
         }
-        st.info("Ưu tiên xây dựng quỹ khẩn cấp tương đương khoảng 3 tháng chi phí thiết yếu trước khi đầu tư dài hạn. Trong giai đoạn này, cân nhắc giữ tiền ở nơi an toàn và dễ tiếp cận.")
+        st.info("Ưu tiên xây dựng quỹ khẩn cấp tương đương khoảng 3 tháng chi phí thiết yếu trước khi đầu tư dài hạn.")
     else:
         goal_allocation = min(projected_surplus * 0.5, goal_monthly_target) if goal_gap > 0 else 0.0
         remaining_after_goal = max(projected_surplus - goal_allocation, 0.0)
-        if goal_months >= 36:
-            investment_allocation = remaining_after_goal * 0.3
-        else:
-            investment_allocation = 0.0
-        flexible_allocation = max(remaining_after_goal - investment_allocation, 0.0)
+        investment_allocation = remaining_after_goal * 0.3 if goal_months >= 36 else 0.0
         allocation = {
             "Bổ sung quỹ khẩn cấp": 0.0,
             "Mục tiêu tiết kiệm": goal_allocation,
             "Đầu tư dài hạn": investment_allocation,
-            "Dự phòng linh hoạt": flexible_allocation,
+            "Dự phòng linh hoạt": max(remaining_after_goal - investment_allocation, 0.0),
         }
         if goal_months < 36:
-            st.info("Quỹ khẩn cấp đã đạt mục tiêu theo dữ liệu nhập. Vì mục tiêu tiết kiệm có thời hạn dưới 3 năm, ưu tiên công cụ ít biến động và thanh khoản phù hợp; chưa phân bổ ngân sách vào đầu tư dài hạn trong mô hình này.")
+            st.info("Với mục tiêu dưới 3 năm, ưu tiên công cụ ít biến động và thanh khoản phù hợp.")
         else:
-            st.success("Quỹ khẩn cấp đã đạt mục tiêu. Có thể xem xét phân bổ một phần dòng tiền dương cho mục tiêu dài hạn, tùy khả năng chịu lỗ và nhu cầu thanh khoản.")
+            st.success("Quỹ khẩn cấp đã đạt mục tiêu. Có thể cân nhắc phân bổ một phần dòng tiền dương cho mục tiêu dài hạn.")
 
     allocation_df = pd.DataFrame({
         "Hạng mục": list(allocation.keys()),
         "Gợi ý mỗi tháng (VND)": [round(value) for value in allocation.values()],
     })
     st.dataframe(allocation_df, use_container_width=True, hide_index=True)
-
     if allocation["Đầu tư dài hạn"] > 0:
         investment_guidance = {
             "Thận trọng": "Tìm hiểu các lựa chọn đa dạng hóa có mức biến động thấp hơn, chú ý chất lượng tài sản, phí và khả năng rút tiền.",
             "Cân bằng": "Tìm hiểu danh mục đa dạng giữa tài sản thu nhập cố định và tài sản tăng trưởng; rà soát tỷ trọng định kỳ.",
             "Tăng trưởng": "Chỉ cân nhắc danh mục tăng trưởng đa dạng cho khoản tiền chưa cần dùng trong thời gian dài và có thể chịu được biến động lớn.",
         }
-        st.markdown(f"**Định hướng đầu tư tham khảo – {risk_profile}:** {investment_guidance[risk_profile]}")
-        st.caption("Không vay tiền để đầu tư và không sử dụng quỹ khẩn cấp cho tài sản rủi ro. Hãy tìm hiểu kỹ rủi ro, phí, tính thanh khoản và quy định áp dụng trước khi lựa chọn.")
-
-    if projected_cash_flow > 0 and goal_gap > 0:
-        st.write(f"Với dòng tiền dự kiến, mô hình đề xuất dành khoảng **{money(allocation['Mục tiêu tiết kiệm'])}/tháng** cho mục tiêu đã nhập. Mức tích lũy thực tế cần được rà soát khi thu nhập hoặc chi phí thay đổi.")
-    elif goal_gap <= 0:
+        st.markdown(f"**Định hướng tham khảo – {risk_profile}:** {investment_guidance[risk_profile]}")
+        st.caption("Không vay tiền để đầu tư và không sử dụng quỹ khẩn cấp cho tài sản rủi ro.")
+    if goal_gap <= 0:
         st.success("Bạn đã đạt mục tiêu tiết kiệm đã nhập. Có thể đặt mục tiêu mới hoặc duy trì khoản dự phòng linh hoạt.")
 
-    st.subheader("📋 Nhật ký chi tiêu")
-    if expenses.empty:
-        st.info("Chưa có khoản chi nào. Dữ liệu sẽ xuất hiện tại đây sau khi bạn thêm chi tiêu.")
-    else:
-        st.caption("Bạn có thể sửa trực tiếp hoặc xóa dòng trong bảng. Các thay đổi sẽ được cập nhật trong phiên làm việc hiện tại.")
-        edited_expenses = st.data_editor(
-            expenses,
-            num_rows="dynamic",
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "Ngày": st.column_config.DateColumn("Ngày", format="DD/MM/YYYY"),
-                "Danh mục": st.column_config.SelectboxColumn("Danh mục", options=CATEGORIES),
-                "Số tiền": st.column_config.NumberColumn("Số tiền (VND)", min_value=0, step=1000),
-                "Ghi chú": st.column_config.TextColumn("Ghi chú"),
-            },
-            key="expense_editor",
-        )
-        cleaned_edited = normalize_expenses_df(edited_expenses)
-        if not cleaned_edited.equals(expenses):
-            st.session_state.expenses = cleaned_edited
-            st.rerun()
 
-elif page == "Trợ lý AI":
+with tab_ai:
     st.header("🤖 Trợ lý tư vấn tài chính cá nhân")
-    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Phân tích dựa trên thu nhập, hạn mức và chi tiêu hiện tại của bạn.")
+    st.caption(f"Mô hình: {GEMINI_MODEL} · Phân tích dựa trên thu nhập kế hoạch, các khoản thu/chi và hạn mức hiện tại.")
 
-    today_obj = date.today()
-    m_start = date(today_obj.year, today_obj.month, 1)
-    d_in_m = calendar.monthrange(today_obj.year, today_obj.month)[1]
-    m_end = date(today_obj.year, today_obj.month, d_in_m)
-    m_exp = expenses[(expenses["Ngày"] >= m_start) & (expenses["Ngày"] <= m_end)] if not expenses.empty else expenses
-    spent_cat = (
-        m_exp.groupby("Danh mục")["Số tiền"].sum().reindex(CATEGORIES, fill_value=0.0)
-        if not m_exp.empty
-        else pd.Series({c: 0.0 for c in CATEGORIES}, dtype=float)
+    expenses = normalize_expenses_df(st.session_state.expenses)
+    incomes = normalize_incomes_df(st.session_state.incomes)
+    ai_expenses = in_selected_month(expenses, month_start, month_end)
+    ai_incomes = in_selected_month(incomes, month_start, month_end)
+    ai_spent_cat = (
+        ai_expenses.groupby("Danh mục")["Số tiền"].sum().reindex(CATEGORIES, fill_value=0.0)
+        if not ai_expenses.empty
+        else pd.Series({category: 0.0 for category in CATEGORIES}, dtype=float)
     )
-    tot_spent = float(spent_cat.sum())
-    proj_factor = d_in_m / max(today_obj.day, 1)
-    proj_cat = spent_cat.astype(float) * proj_factor
-    proj_spent = float(proj_cat.sum())
-    proj_flow = float(monthly_income) - proj_spent
-    ess_target = float(proj_cat.reindex(ESSENTIAL_CATEGORIES, fill_value=0.0).sum()) * 3
+    ai_total_spent = float(ai_spent_cat.sum())
+    ai_total_income = float(ai_incomes["Số tiền"].sum()) if not ai_incomes.empty else 0.0
+    ai_factor = days_in_month / max(elapsed_days, 1) if is_current_month else 1.0
+    ai_projected_spent = ai_total_spent * ai_factor
+    ai_projected_flow = float(monthly_income) - ai_projected_spent
+    ai_emergency_target = float(ai_spent_cat.reindex(ESSENTIAL_CATEGORIES, fill_value=0.0).sum()) * 3
 
     context_text = build_finance_context(
         monthly_income=float(monthly_income),
         caps=caps,
-        selected_month_str=month_label(today_obj),
-        total_spending=tot_spent,
-        projected_spending=proj_spent,
-        projected_cash_flow=proj_flow,
-        spent_by_category=spent_cat,
-        emergency_fund_target=ess_target,
-        current_emergency_fund=0.0,
+        selected_month_str=month_label(selected_month),
+        total_income=ai_total_income,
+        total_spending=ai_total_spent,
+        projected_spending=ai_projected_spent,
+        projected_cash_flow=ai_projected_flow,
+        spent_by_category=ai_spent_cat,
+        emergency_fund_target=ai_emergency_target,
+        current_emergency_fund=float(st.session_state.get("current_emergency_fund", 0.0)),
     )
 
-    if st.button("Xóa đoạn chat"):
+    if st.button("Xóa đoạn chat", key="clear_ai_chat"):
         st.session_state.chat_messages = [
             {
                 "role": "assistant",
@@ -507,4 +692,8 @@ elif page == "Trợ lý AI":
                 st.markdown(reply)
             st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
-st.caption("Lưu ý: Ứng dụng hỗ trợ lập kế hoạch và giáo dục tài chính cá nhân, không thay thế tư vấn chuyên nghiệp. Dữ liệu hiện được lưu trong session của Streamlit; khi tải lại phiên hoặc triển khai thực tế, cần bổ sung cơ sở dữ liệu để lưu trữ lâu dài.")
+
+st.caption(
+    "Lưu ý: Ứng dụng hỗ trợ lập kế hoạch và giáo dục tài chính cá nhân, không thay thế tư vấn chuyên nghiệp. "
+    "Dữ liệu hiện được lưu trong session của Streamlit; để lưu lâu dài qua các phiên đăng nhập, cần bổ sung cơ sở dữ liệu."
+)
