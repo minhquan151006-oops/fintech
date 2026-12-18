@@ -1,17 +1,27 @@
 import json
+import logging
 import math
 import os
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlparse
 
-from google import genai
-from google.genai import types
+import anthropic
+import requests
 import streamlit as st
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 st.set_page_config(page_title="Tính lãi tiết kiệm", page_icon="💰", layout="wide")
 
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+logger = logging.getLogger("fintech")
+
+# Claude API không có gói miễn phí; Haiku là model nhỏ, nhanh và rẻ nhất của dòng
+# hiện tại nên phù hợp nhất cho chatbot. Có thể đổi bằng CLAUDE_MODEL (ví dụ
+# "claude-sonnet-5-5") trong Secrets hoặc biến môi trường mà không cần sửa code.
+DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
+CHAT_MAX_TOKENS = 1024
+CHAT_HISTORY_LIMIT = 12
+CHAT_INPUT_LIMIT = 2000
 
 # Các mã ngân hàng gửi cho API. Hãy sửa theo quy ước của nhà cung cấp API.
 BANKS = {
@@ -23,6 +33,10 @@ BANKS = {
     "MB Bank": "MB",
     "ACB": "ACB",
 }
+
+DEFAULT_MANUAL_RATE = 5.0
+EARLY_WITHDRAW_RATE = 0.1
+MAX_RESPONSE_BYTES = 1_000_000  # chặn phản hồi quá lớn từ API ngân hàng
 
 
 def get_secret(name: str, default: str = "") -> str:
@@ -37,52 +51,137 @@ def get_secret(name: str, default: str = "") -> str:
     return str(env_val).strip() if env_val else default
 
 
-def get_api_key() -> str:
-    return get_secret("GOOGLE_API_KEY") or get_secret("GEMINI_API_KEY")
+def get_claude_model() -> str:
+    return get_secret("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
 
 
-def get_ai_client():
-    api_key = get_api_key()
-    if not api_key:
-        return None
-    return genai.Client(api_key=api_key)
+@st.cache_resource(show_spinner=False)
+def _make_claude_client(api_key: str) -> anthropic.Anthropic:
+    # SDK tự retry 429/5xx/lỗi mạng với backoff; đặt timeout để không treo UI.
+    return anthropic.Anthropic(api_key=api_key, max_retries=3, timeout=60.0)
+
+
+def get_claude_client():
+    api_key = get_secret("ANTHROPIC_API_KEY")
+    return _make_claude_client(api_key) if api_key else None
+
+
+# ---------------------------------------------------------------------------
+# Kết nối API lãi suất ngân hàng
+# ---------------------------------------------------------------------------
+class RateAPIError(Exception):
+    """Lỗi khi tra cứu lãi suất; thông điệp an toàn để hiển thị cho người dùng."""
+
+
+@st.cache_resource(show_spinner=False)
+def _get_http_session() -> requests.Session:
+    """Session dùng chung: tái sử dụng kết nối, tự retry khi 429/5xx/lỗi mạng."""
+    retry = Retry(
+        total=3,
+        backoff_factor=0.5,  # 0.5s, 1s, 2s
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=("GET",),
+        respect_retry_after_header=True,
+    )
+    session = requests.Session()
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=8, pool_maxsize=8)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    session.headers.update({"Accept": "application/json", "User-Agent": "fintech-savings-app/1.0"})
+    return session
+
+
+def validate_api_url(api_url: str) -> str:
+    """Chỉ chấp nhận http(s); bắt buộc https khi có token để không lộ khóa."""
+    parsed = urlparse(api_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise RateAPIError("RATE_API_URL không hợp lệ (cần dạng https://...).")
+    return api_url
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_annual_rate(api_url, api_token, bank_code, term_months):
-    """Tra cứu lãi suất năm (%/năm); cache kết quả trong một giờ."""
-    query = urlencode(
-        {
-            "bank": bank_code,
-            "term_months": int(term_months),
-            "currency": "VND",
-        }
-    )
-    separator = "&" if "?" in api_url else "?"
-    request = Request(
-        f"{api_url}{separator}{query}",
-        headers={"Accept": "application/json"},
-    )
-    if api_token:
-        request.add_header("Authorization", f"Bearer {api_token}")
+    """Tra cứu lãi suất năm (%/năm); cache kết quả trong một giờ.
 
-    with urlopen(request, timeout=10) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+    Lỗi được ném dưới dạng RateAPIError (không bị cache) với thông điệp an toàn.
+    """
+    validate_api_url(api_url)
+    if api_token and urlparse(api_url).scheme != "https":
+        raise RateAPIError("Không gửi token qua HTTP; hãy dùng URL https.")
 
-    # API cần trả về JSON dạng:
-    # {"rate": 5.0, "effective_date": "2026-01-01"}
+    headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
+    params = {"bank": bank_code, "term_months": int(term_months), "currency": "VND"}
+
+    try:
+        # `params` tự gộp đúng với query có sẵn trong URL và tự mã hóa ký tự.
+        with _get_http_session().get(
+            api_url, params=params, headers=headers, timeout=(3.05, 10), stream=True
+        ) as response:
+            if response.status_code in (401, 403):
+                raise RateAPIError("API từ chối truy cập (kiểm tra RATE_API_TOKEN).")
+            if response.status_code == 404:
+                raise RateAPIError(f"API không có dữ liệu cho {bank_code}, {term_months} tháng.")
+            response.raise_for_status()
+            raw = response.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise RateAPIError("Phản hồi API quá lớn.")
+            payload = json.loads(raw.decode("utf-8"))
+    except RateAPIError:
+        raise
+    except requests.exceptions.Timeout:
+        raise RateAPIError("API lãi suất phản hồi quá chậm (timeout).") from None
+    except requests.exceptions.RetryError:
+        raise RateAPIError("API lãi suất đang quá tải hoặc lỗi máy chủ.") from None
+    except requests.exceptions.HTTPError as exc:
+        raise RateAPIError(f"API trả về lỗi HTTP {exc.response.status_code}.") from None
+    except requests.exceptions.RequestException:
+        raise RateAPIError("Không kết nối được tới API lãi suất.") from None
+    except (ValueError, UnicodeDecodeError):
+        raise RateAPIError("Phản hồi API không phải JSON hợp lệ.") from None
+
+    # API cần trả về JSON dạng: {"rate": 5.0, "effective_date": "2026-01-01"}
     if not isinstance(payload, dict) or "rate" not in payload:
-        raise ValueError("Phản hồi API không có trường 'rate'.")
-
-    rate = float(payload["rate"])
+        raise RateAPIError("Phản hồi API không có trường 'rate'.")
+    raw_rate = payload["rate"]
+    if isinstance(raw_rate, bool):
+        raise RateAPIError("Lãi suất API trả về không hợp lệ.")
+    try:
+        rate = float(raw_rate)
+    except (TypeError, ValueError):
+        raise RateAPIError("Lãi suất API trả về không hợp lệ.") from None
     if not math.isfinite(rate) or rate < 0 or rate > 100:
-        raise ValueError("Lãi suất API trả về không hợp lệ.")
+        raise RateAPIError("Lãi suất API trả về không hợp lệ.")
 
-    return rate, payload.get("effective_date")
+    effective = payload.get("effective_date")
+    return rate, (str(effective) if effective else None)
+
+
+def safe_fetch_rate(api_url, api_token, bank_code, term_months):
+    """Trả về (rate, effective_date, error). Không bao giờ ném lỗi ra ngoài."""
+    try:
+        rate, eff = fetch_annual_rate(api_url, api_token, bank_code, int(term_months))
+        return rate, eff, None
+    except RateAPIError as exc:
+        return None, None, str(exc)
+    except Exception:  # lỗi bất ngờ: ghi log, không lộ chi tiết nội bộ
+        logger.exception("Lỗi không xác định khi tra cứu lãi suất %s", bank_code)
+        return None, None, "Lỗi không xác định khi tra cứu lãi suất."
+
+
+def fetch_all_rates(api_url, api_token, term_months):
+    """Tra cứu song song lãi suất mọi ngân hàng: {tên: (rate, eff, error)}."""
+    if not api_url:
+        return {name: (None, None, "Chưa cấu hình RATE_API_URL.") for name in BANKS}
+    with ThreadPoolExecutor(max_workers=min(8, len(BANKS))) as pool:
+        futures = {
+            name: pool.submit(safe_fetch_rate, api_url, api_token, code, term_months)
+            for name, code in BANKS.items()
+        }
+        return {name: fut.result() for name, fut in futures.items()}
 
 
 def calculate_returns(principal, term_months, annual_rate_percent):
-    """Trả về tổng tiền lãi đơn và tổng tiền lãi kép khi đáo hạn."""
+    """Trả về tổng tiền (gốc + lãi) theo lãi đơn và lãi kép khi đáo hạn."""
     principal_val = max(float(principal), 0.0)
     months_val = max(int(term_months), 0)
     rate_val = max(float(annual_rate_percent), 0.0)
@@ -118,40 +217,60 @@ def build_savings_context(
     return "\n".join(lines)
 
 
-def ask_gemini_chatbot(messages: list, context_text: str) -> str:
-    client = get_ai_client()
-    if client is None:
-        return "Chưa cấu hình khóa API (`GOOGLE_API_KEY` hoặc `GEMINI_API_KEY`) trong Streamlit Secrets hoặc biến môi trường."
+def build_claude_messages(messages: list) -> list:
+    """Chuẩn hóa lịch sử chat cho Claude: bắt đầu bằng 'user', cắt độ dài."""
+    cleaned = []
+    for msg in messages[-CHAT_HISTORY_LIMIT:]:
+        if msg.get("error"):  # không gửi thông báo lỗi nội bộ lại cho model
+            continue
+        text = str(msg.get("content", "")).strip()
+        if not text:
+            continue
+        role = "user" if msg.get("role") == "user" else "assistant"
+        if cleaned and cleaned[-1]["role"] == role:
+            cleaned[-1]["content"] += "\n\n" + text
+        else:
+            cleaned.append({"role": role, "content": text})
+    while cleaned and cleaned[0]["role"] != "user":  # API yêu cầu mở đầu bằng user
+        cleaned.pop(0)
+    return cleaned
 
+
+def stream_claude_reply(messages: list, context_text: str):
+    """Generator trả về từng đoạn văn bản; ném anthropic.APIError khi lỗi."""
+    client = get_claude_client()
     system_instruction = (
         "Bạn là trợ lý giải thích tài chính tiết kiệm thân thiện, rõ ràng bằng tiếng Việt. "
-        "Hãy giải thích công thức lãi đơn/lãi kép, sự khác biệt giữa các kỳ hạn hoặc lãi suất dựa trên số liệu bên dưới, "
-        "và nhắc người dùng xác nhận lãi suất thực tế tại ngân hàng. Không tư vấn đầu tư tài sản rủi ro.\n\n"
+        "Hãy giải thích công thức lãi đơn/lãi kép, sự khác biệt giữa các kỳ hạn hoặc lãi suất "
+        "dựa trên số liệu bên dưới, và nhắc người dùng xác nhận lãi suất thực tế tại ngân hàng. "
+        "Không tư vấn đầu tư tài sản rủi ro. Chỉ dùng số liệu được cung cấp; nếu thiếu thì nói rõ.\n\n"
         + context_text
     )
+    with client.messages.stream(
+        model=get_claude_model(),
+        max_tokens=CHAT_MAX_TOKENS,
+        system=system_instruction,
+        messages=build_claude_messages(messages),
+    ) as stream:
+        yield from stream.text_stream
 
-    contents = []
-    for msg in messages[-12:]:
-        role = "user" if msg.get("role") == "user" else "model"
-        text = str(msg.get("content", "")).strip()
-        if text:
-            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
 
-    if not contents:
-        return "Bạn muốn mình giải thích phần tính lãi tiết kiệm nào?"
-
-    try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL),
-            ),
-        )
-        return (response.text or "").strip() or "Xin lỗi, mình chưa nhận được phản hồi phù hợp. Bạn thử hỏi lại nhé!"
-    except Exception as exc:
-        return f"Không thể kết nối trợ lý AI lúc này: {exc}"
+def claude_error_message(exc: Exception) -> str:
+    """Thông báo lỗi thân thiện, không lộ chi tiết nội bộ/khóa API."""
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "Khóa `ANTHROPIC_API_KEY` không hợp lệ hoặc đã hết hạn."
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return "Khóa API không có quyền dùng model này."
+    if isinstance(exc, anthropic.NotFoundError):
+        return f"Không tìm thấy model `{get_claude_model()}`. Kiểm tra `CLAUDE_MODEL`."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "Đang vượt giới hạn yêu cầu hoặc hết hạn mức. Vui lòng thử lại sau ít phút."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Không kết nối được tới Claude. Kiểm tra mạng và thử lại."
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"Claude đang gặp sự cố (mã {exc.status_code}). Vui lòng thử lại sau."
+    logger.exception("Lỗi chatbot không xác định")
+    return "Không thể kết nối trợ lý AI lúc này. Vui lòng thử lại."
 
 
 if "chat_messages" not in st.session_state:
@@ -186,27 +305,10 @@ withdraw_early = st.checkbox("Bạn có muốn rút tiền trước hạn không
 # được phép sử dụng trong .streamlit/secrets.toml.
 api_url = get_secret("RATE_API_URL")
 api_token = get_secret("RATE_API_TOKEN")
-live_rate = None
-rate_date = None
-lookup_error = None
 
-if api_url:
-    try:
-        live_rate, rate_date = fetch_annual_rate(
-            api_url, api_token, BANKS[bank_name], int(months)
-        )
-    except (
-        HTTPError,
-        URLError,
-        TimeoutError,
-        json.JSONDecodeError,
-        KeyError,
-        TypeError,
-        ValueError,
-    ) as exc:
-        lookup_error = str(exc)
-else:
-    lookup_error = "Chưa cấu hình RATE_API_URL."
+# Tra cứu song song (đã cache 1 giờ); lỗi từng ngân hàng không làm hỏng ngân hàng khác.
+all_rates = fetch_all_rates(api_url, api_token, int(months))
+live_rate, rate_date, lookup_error = all_rates[bank_name]
 
 if live_rate is not None:
     st.success(
@@ -223,10 +325,10 @@ else:
     )
     if lookup_error:
         st.caption(f"Chi tiết: {lookup_error}")
-    default_rate = 5.0
+    default_rate = DEFAULT_MANUAL_RATE
 
 if withdraw_early:
-    annual_rate_percent = 0.1
+    annual_rate_percent = EARLY_WITHDRAW_RATE
     st.info("Rút trước hạn: mô phỏng với lãi suất 0,1%/năm.")
 else:
     annual_rate_percent = st.number_input(
@@ -251,42 +353,24 @@ compound_interest = compound_total - principal_vnd
 comparison_rates = {}
 comparison_sources = {}
 
-for name, code in BANKS.items():
+for name in BANKS:
     if withdraw_early:
-        comparison_rates[name] = 0.1
+        comparison_rates[name] = EARLY_WITHDRAW_RATE
         comparison_sources[name] = "Mô phỏng rút trước hạn"
         continue
 
     if name == bank_name:
         comparison_rates[name] = float(annual_rate_percent)
-        comparison_sources[name] = (
-            "API" if live_rate is not None and annual_rate_percent == live_rate
-            else "Nhập/chỉnh sửa thủ công"
+        is_live = live_rate is not None and math.isclose(
+            annual_rate_percent, live_rate, abs_tol=1e-9
         )
+        comparison_sources[name] = "API" if is_live else "Nhập/chỉnh sửa thủ công"
         continue
 
-    api_rate = None
-    if api_url:
-        try:
-            api_rate, _ = fetch_annual_rate(
-                api_url, api_token, code, int(months)
-            )
-        except (
-            HTTPError,
-            URLError,
-            TimeoutError,
-            json.JSONDecodeError,
-            KeyError,
-            TypeError,
-            ValueError,
-        ):
-            api_rate = None
-
-    default_comparison_rate = api_rate if api_rate is not None else 5.0
-    comparison_rates[name] = float(default_comparison_rate)
+    api_rate = all_rates[name][0]
+    comparison_rates[name] = float(api_rate if api_rate is not None else DEFAULT_MANUAL_RATE)
     comparison_sources[name] = (
-        "API (có thể chỉnh sửa)" if api_rate is not None
-        else "Nhập thủ công"
+        "API (có thể chỉnh sửa)" if api_rate is not None else "Nhập thủ công"
     )
 
 if page == "Tính lãi & So sánh":
@@ -322,7 +406,9 @@ if page == "Tính lãi & So sánh":
                 value=float(comparison_rates[name]),
                 step=0.1,
                 format="%.4f",
-                key=f"comparison_rate_{code}",
+                # Key gắn với kỳ hạn + nguồn để widget nhận lại giá trị API mới
+                # (Streamlit bỏ qua `value` mới nếu key không đổi).
+                key=f"comparison_rate_{code}_{int(months)}_{comparison_sources[name] == 'Nhập thủ công'}",
             )
             comparison_rates[name] = float(entered_rate)
 
@@ -343,7 +429,7 @@ if page == "Tính lãi & So sánh":
             chart_values[name] = compound - principal_vnd
 
         st.subheader("Bảng so sánh")
-        st.dataframe(comparison_rows, use_container_width=True, hide_index=True)
+        st.dataframe(comparison_rows, width="stretch", hide_index=True)
 
         st.subheader("Tiền lãi kép ước tính")
         st.bar_chart(chart_values, y_label="Tiền lãi (VND)")
@@ -364,7 +450,7 @@ if page == "Tính lãi & So sánh":
 
 elif page == "Trợ lý AI":
     st.header("🤖 Trợ lý giải đáp tiết kiệm")
-    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Hỗ trợ giải thích lãi đơn, lãi kép và so sánh phương án gửi.")
+    st.caption(f"Mô hình: `{get_claude_model()}` · Hỗ trợ giải thích lãi đơn, lãi kép và so sánh phương án gửi.")
 
     context_text = build_savings_context(
         bank_name=bank_name,
@@ -390,18 +476,34 @@ elif page == "Trợ lý AI":
         with st.chat_message("user" if msg.get("role") == "user" else "assistant"):
             st.markdown(msg.get("content", ""))
 
-    prompt = st.chat_input("Hỏi về lãi đơn/lãi kép, kỳ hạn, rút trước hạn...")
-    if prompt:
-        clean_prompt = prompt.strip()
-        if clean_prompt:
-            st.session_state.chat_messages.append({"role": "user", "content": clean_prompt})
-            with st.chat_message("user"):
-                st.markdown(clean_prompt)
-            with st.chat_message("assistant"):
-                with st.spinner("Đang trả lời..."):
-                    reply = ask_gemini_chatbot(st.session_state.chat_messages, context_text)
-                st.markdown(reply)
-            st.session_state.chat_messages.append({"role": "assistant", "content": reply})
+    if get_claude_client() is None:
+        st.info("Chưa cấu hình `ANTHROPIC_API_KEY` trong Streamlit Secrets hoặc biến môi trường.")
+
+    prompt = st.chat_input(
+        "Hỏi về lãi đơn/lãi kép, kỳ hạn, rút trước hạn...",
+        disabled=get_claude_client() is None,
+        max_chars=CHAT_INPUT_LIMIT,
+    )
+    clean_prompt = (prompt or "").strip()
+    if clean_prompt:
+        st.session_state.chat_messages.append({"role": "user", "content": clean_prompt})
+        with st.chat_message("user"):
+            st.markdown(clean_prompt)
+        with st.chat_message("assistant"):
+            try:
+                reply = st.write_stream(
+                    stream_claude_reply(st.session_state.chat_messages, context_text)
+                )
+                st.session_state.chat_messages.append(
+                    {"role": "assistant", "content": reply or "Xin lỗi, mình chưa có phản hồi phù hợp."}
+                )
+            except Exception as exc:  # anthropic.APIError và lỗi bất ngờ
+                message = claude_error_message(exc)
+                st.error(message)
+                # Đánh dấu lỗi để không gửi lại cho model ở lượt sau.
+                st.session_state.chat_messages.append(
+                    {"role": "assistant", "content": message, "error": True}
+                )
 
 st.caption(
     "Lưu ý: Kết quả là ước tính theo lãi suất năm chia đều theo tháng và giả "
