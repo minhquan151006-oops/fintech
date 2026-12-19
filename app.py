@@ -11,7 +11,83 @@ import streamlit as st
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-st.set_page_config(page_title="Tính lãi tiết kiệm", page_icon="💰", layout="wide")
+st.set_page_config(
+    page_title="Tính lãi tiết kiệm",
+    page_icon="💰",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# Calm, trustworthy savings workspace: deep navy, clear blue accents and generous spacing.
+st.markdown(
+    """
+    <style>
+    :root {
+        --save-ink: #172b45;
+        --save-muted: #6d7d90;
+        --save-blue: #2865a6;
+        --save-blue-dark: #194d85;
+        --save-line: #dfe8f1;
+        --save-canvas: #f4f7fb;
+    }
+    html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .stApp, [data-testid="stAppViewContainer"] { background: var(--save-canvas); color: var(--save-ink); }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container { max-width: 1460px; padding-top: 1.8rem; padding-bottom: 3rem; }
+    [data-testid="stSidebar"] { background: #edf3f9; border-right: 1px solid #dce6f0; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3 { color: var(--save-ink); }
+    [data-testid="stMetric"] {
+        background: #fff; border: 1px solid var(--save-line); border-radius: 16px;
+        padding: 18px 20px; box-shadow: 0 4px 16px rgba(28, 64, 105, .035);
+    }
+    [data-testid="stMetricLabel"] { color: var(--save-muted); font-weight: 650; }
+    [data-testid="stMetricValue"] { color: var(--save-ink); font-weight: 760; }
+    [data-testid="stMetricDelta"] { font-size: .82rem; }
+    .stTabs [data-baseweb="tab-list"] { gap: 8px; background: #eaf1f8; padding: 6px; border-radius: 14px; }
+    .stTabs [data-baseweb="tab"] { height: 44px; border-radius: 10px; padding: 0 17px; color: #53677f; font-weight: 650; }
+    .stTabs [aria-selected="true"] { background: #fff; color: var(--save-blue-dark); box-shadow: 0 2px 8px rgba(25, 66, 111, .08); }
+    div[data-testid="stForm"], div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+        border: 1px solid var(--save-line); border-radius: 15px; background: #fff; overflow: hidden;
+    }
+    div[data-testid="stForm"] { padding: 18px; }
+    .stButton > button, [data-testid="stFormSubmitButton"] > button {
+        min-height: 42px; border-radius: 10px; font-weight: 650; transition: all .15s ease;
+    }
+    .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--save-blue); border-color: var(--save-blue);
+    }
+    .stButton > button:hover { border-color: var(--save-blue); color: var(--save-blue-dark); }
+    [data-testid="stExpander"] { background: #fff; border: 1px solid var(--save-line); border-radius: 13px; }
+    [data-testid="stChatMessage"] { background: #fff; border: 1px solid var(--save-line); border-radius: 14px; padding: 12px 14px; }
+    [data-testid="stAlert"] { border-radius: 12px; }
+    .savings-hero {
+        display: flex; align-items: center; justify-content: space-between; gap: 24px;
+        padding: 29px 31px; margin: 4px 0 24px; border-radius: 22px; color: #fff;
+        background: linear-gradient(118deg, #142c49 0%, #235b91 68%, #4685bc 100%);
+        box-shadow: 0 12px 28px rgba(28, 69, 111, .14);
+    }
+    .savings-hero .eyebrow { color: #c9def2; font-size: .72rem; letter-spacing: .17em; font-weight: 750; text-transform: uppercase; }
+    .savings-hero h1 { color: #fff; margin: 7px 0 8px; font-size: clamp(1.8rem, 3vw, 2.45rem); line-height: 1.12; font-weight: 800; }
+    .savings-hero p { color: #e1edf8; margin: 0; font-size: .98rem; }
+    .savings-hero .hero-icon {
+        width: 108px; min-width: 108px; height: 108px; display: grid; place-items: center;
+        border-radius: 27px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.22); font-size: 3.2rem;
+    }
+    .savings-brand { padding: 16px; margin-bottom: 18px; border-radius: 16px; background: #fff; border: 1px solid #dce6f0; }
+    .savings-brand .brand-icon { font-size: 1.75rem; }
+    .savings-brand .brand-name { color: var(--save-ink); font-size: 1.05rem; font-weight: 850; margin-top: 5px; }
+    .savings-brand .brand-sub { color: var(--save-muted); font-size: .76rem; margin-top: 2px; }
+    .section-note { color: var(--save-muted); font-size: .9rem; margin-top: -8px; margin-bottom: 14px; }
+    @media (max-width: 700px) {
+        .block-container { padding-top: 1rem; padding-left: 1rem; padding-right: 1rem; }
+        .savings-hero { padding: 21px; }
+        .savings-hero .hero-icon { width: 70px; min-width: 70px; height: 70px; border-radius: 18px; font-size: 2.1rem; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 logger = logging.getLogger("fintech")
 
@@ -281,25 +357,59 @@ if "chat_messages" not in st.session_state:
         }
     ]
 
-st.title("Ứng Dụng Tính Lãi Suất Tiết Kiệm")
-st.write(
-    "Chọn ngân hàng và kỳ hạn để tra cứu lãi suất từ API đã cấu hình, "
-    "tính lãi đơn/lãi kép và so sánh nhiều ngân hàng trên cùng một khoản gửi."
+st.markdown(
+    """
+    <div class="savings-hero">
+      <div>
+        <div class="eyebrow">SAVINGS PLANNER · VND DEPOSITS</div>
+        <h1>Lập kế hoạch tiết kiệm rõ ràng hơn.</h1>
+        <p>Ước tính tiền lãi, so sánh ngân hàng và hiểu rõ tác động của kỳ hạn trước khi gửi tiền.</p>
+      </div>
+      <div class="hero-icon">🏦</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-page = st.sidebar.radio("Điều hướng", ["Tính lãi & So sánh", "Trợ lý AI"], key="savings_nav")
-
-bank_name = st.selectbox("Chọn ngân hàng:", list(BANKS))
-principal_vnd = st.number_input(
-    "Số tiền gửi (VND):",
-    min_value=0,
-    value=10_000_000,
-    step=100_000,
-)
-months = st.number_input(
-    "Kỳ hạn gửi (tháng):", min_value=1, value=3, step=1
-)
-withdraw_early = st.checkbox("Bạn có muốn rút tiền trước hạn không?")
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="savings-brand">
+          <div class="brand-icon">💰</div>
+          <div class="brand-name">SAVINGS PLANNER</div>
+          <div class="brand-sub">Công cụ mô phỏng khoản gửi tiết kiệm</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    page = st.radio(
+        "Không gian làm việc",
+        ["Tính lãi & So sánh", "Trợ lý AI"],
+        key="savings_nav",
+    )
+    st.divider()
+    st.markdown("### Thông tin khoản gửi")
+    bank_name = st.selectbox("Ngân hàng", list(BANKS), key="savings_bank")
+    principal_vnd = st.number_input(
+        "Số tiền gửi (VND)",
+        min_value=0,
+        value=10_000_000,
+        step=100_000,
+        key="savings_principal",
+    )
+    months = st.number_input(
+        "Kỳ hạn (tháng)",
+        min_value=1,
+        value=3,
+        step=1,
+        key="savings_months",
+    )
+    withdraw_early = st.checkbox(
+        "Mô phỏng rút tiền trước hạn",
+        key="savings_early_withdrawal",
+        help="Khi bật, ứng dụng dùng mức mô phỏng 0,1%/năm.",
+    )
+    st.caption("Các con số là ước tính, không phải cam kết lợi suất của ngân hàng.")
 
 # Không có API công khai chung cho mọi ngân hàng. Cấu hình URL API mà bạn
 # được phép sử dụng trong .streamlit/secrets.toml.
@@ -311,28 +421,24 @@ all_rates = fetch_all_rates(api_url, api_token, int(months))
 live_rate, rate_date, lookup_error = all_rates[bank_name]
 
 if live_rate is not None:
-    st.success(
-        f"Lãi suất {bank_name}, kỳ hạn {int(months)} tháng: "
-        f"{live_rate:g}%/năm"
-    )
+    st.sidebar.success(f"{bank_name}: {live_rate:g}%/năm")
     if rate_date:
-        st.caption(f"Ngày hiệu lực do API cung cấp: {rate_date}")
+        st.sidebar.caption(f"Ngày hiệu lực từ API: {rate_date}")
     default_rate = live_rate
 else:
-    st.warning(
-        "Chưa lấy được lãi suất tự động. Nhập lãi suất thủ công bên dưới. "
-        "Giá trị thủ công không phải dữ liệu cập nhật từ ngân hàng."
+    st.sidebar.warning(
+        "Chưa lấy được lãi suất tự động. Bạn có thể nhập mức lãi suất thủ công bên dưới."
     )
     if lookup_error:
-        st.caption(f"Chi tiết: {lookup_error}")
+        st.sidebar.caption(f"Chi tiết: {lookup_error}")
     default_rate = DEFAULT_MANUAL_RATE
 
 if withdraw_early:
     annual_rate_percent = EARLY_WITHDRAW_RATE
-    st.info("Rút trước hạn: mô phỏng với lãi suất 0,1%/năm.")
+    st.sidebar.info("Đang mô phỏng rút trước hạn ở mức 0,1%/năm.")
 else:
-    annual_rate_percent = st.number_input(
-        "Lãi suất (%/năm):",
+    annual_rate_percent = st.sidebar.number_input(
+        "Lãi suất áp dụng (%/năm)",
         min_value=0.0,
         max_value=100.0,
         value=float(default_rate),
@@ -374,20 +480,50 @@ for name in BANKS:
     )
 
 if page == "Tính lãi & So sánh":
-    st.subheader("Kết quả tính toán")
-    col1, col2 = st.columns(2)
-    col1.metric("Tổng tiền theo lãi đơn", f"{simple_total:,.0f} VND")
-    col2.metric("Tổng tiền theo lãi kép", f"{compound_total:,.0f} VND")
+    st.subheader("Kết quả khoản gửi")
+    st.markdown(
+        '<div class="section-note">Tóm tắt số tiền dự kiến nhận được theo hai phương pháp tính lãi.</div>',
+        unsafe_allow_html=True,
+    )
+    result_col1, result_col2, result_col3, result_col4 = st.columns(4)
+    result_col1.metric("Tiền gốc", f"{principal_vnd:,.0f} VND")
+    result_col2.metric("Lãi đơn ước tính", f"{simple_interest:,.0f} VND")
+    result_col3.metric("Lãi kép ước tính", f"{compound_interest:,.0f} VND")
+    result_col4.metric(
+        "Tổng nhận theo lãi kép",
+        f"{compound_total:,.0f} VND",
+        delta=f"+{compound_interest:,.0f} VND tiền lãi",
+        delta_color="normal",
+    )
+    with st.container(border=True):
+        left_summary, right_summary = st.columns([1, 1])
+        with left_summary:
+            st.markdown("**Thông số mô phỏng**")
+            st.write(f"Ngân hàng: **{bank_name}**")
+            st.write(f"Kỳ hạn: **{int(months)} tháng**")
+            st.write(f"Lãi suất áp dụng: **{annual_rate_percent:.4f}%/năm**")
+            st.write(
+                "Nguồn: **Mô phỏng rút trước hạn**" if withdraw_early
+                else (
+                    "**API**" if live_rate is not None and math.isclose(annual_rate_percent, live_rate, abs_tol=1e-9)
+                    else "**Nhập/chỉnh sửa thủ công**"
+                )
+            )
+        with right_summary:
+            st.markdown("**So sánh hai cách tính**")
+            st.write(f"Tổng theo lãi đơn: **{simple_total:,.0f} VND**")
+            st.write(f"Tổng theo lãi kép: **{compound_total:,.0f} VND**")
+            st.write(f"Chênh lệch: **{compound_total - simple_total:,.0f} VND**")
     st.caption(
-        f"Tiền lãi ước tính: lãi đơn {simple_interest:,.0f} VND; "
-        f"lãi kép {compound_interest:,.0f} VND."
+        "Lãi kép trong công cụ này giả định lãi được nhập gốc hàng tháng. "
+        "Kết quả không bao gồm thuế, phí hoặc khác biệt về quy ước tính ngày của từng sản phẩm."
     )
 
     st.divider()
-    st.header("So sánh lãi suất giữa các ngân hàng")
-    st.write(
-        "So sánh các ngân hàng với cùng số tiền gửi và kỳ hạn. "
-        "Lãi suất lấy từ API nếu có; nếu không, bạn có thể nhập thủ công."
+    st.header("So sánh ngân hàng")
+    st.markdown(
+        '<div class="section-note">Đặt các ngân hàng trên cùng một số tiền gửi và kỳ hạn để xem mức lãi dự kiến. Mức nhập tay chỉ dùng cho mô phỏng.</div>',
+        unsafe_allow_html=True,
     )
 
     with st.expander("Thiết lập lãi suất để so sánh", expanded=True):
@@ -396,21 +532,25 @@ if page == "Tính lãi & So sánh":
             "được xác nhận bởi ngân hàng. Ngân hàng đang chọn dùng mức lãi suất "
             "ở phần tính toán phía trên."
         )
+        comparison_columns = st.columns(2)
+        comparison_index = 0
         for name, code in BANKS.items():
             if withdraw_early or name == bank_name:
                 continue
-            entered_rate = st.number_input(
-                f"{name} — lãi suất (%/năm)",
-                min_value=0.0,
-                max_value=100.0,
-                value=float(comparison_rates[name]),
-                step=0.1,
-                format="%.4f",
-                # Key gắn với kỳ hạn + nguồn để widget nhận lại giá trị API mới
-                # (Streamlit bỏ qua `value` mới nếu key không đổi).
-                key=f"comparison_rate_{code}_{int(months)}_{comparison_sources[name] == 'Nhập thủ công'}",
-            )
-            comparison_rates[name] = float(entered_rate)
+            with comparison_columns[comparison_index % 2]:
+                entered_rate = st.number_input(
+                    f"{name} — lãi suất (%/năm)",
+                    min_value=0.0,
+                    max_value=100.0,
+                    value=float(comparison_rates[name]),
+                    step=0.1,
+                    format="%.4f",
+                    # Key gắn với kỳ hạn + nguồn để widget nhận lại giá trị API mới.
+                    key=f"comparison_rate_{code}_{int(months)}_{comparison_sources[name] == 'Nhập thủ công'}",
+                )
+                st.caption(f"Nguồn dữ liệu: {comparison_sources[name]}")
+                comparison_rates[name] = float(entered_rate)
+            comparison_index += 1
 
         comparison_rows = []
         chart_values = {}
@@ -419,20 +559,37 @@ if page == "Tính lãi & So sánh":
             comparison_rows.append(
                 {
                     "Ngân hàng": name,
-                    "Lãi suất (%/năm)": f"{rate:.4f}",
+                    "Lãi suất (%/năm)": float(rate),
                     "Nguồn dữ liệu": comparison_sources[name],
-                    "Tiền lãi đơn (VND)": f"{simple - principal_vnd:,.0f}",
-                    "Tiền lãi kép (VND)": f"{compound - principal_vnd:,.0f}",
-                    "Tổng tiền lãi kép (VND)": f"{compound:,.0f}",
+                    "Tiền lãi đơn (VND)": round(simple - principal_vnd),
+                    "Tiền lãi kép (VND)": round(compound - principal_vnd),
+                    "Tổng tiền lãi kép (VND)": round(compound),
                 }
             )
             chart_values[name] = compound - principal_vnd
 
         st.subheader("Bảng so sánh")
-        st.dataframe(comparison_rows, width="stretch", hide_index=True)
+        st.dataframe(
+            comparison_rows,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Lãi suất (%/năm)": st.column_config.NumberColumn(format="%.4f%%"),
+                "Tiền lãi đơn (VND)": st.column_config.NumberColumn(format="%d"),
+                "Tiền lãi kép (VND)": st.column_config.NumberColumn(format="%d"),
+                "Tổng tiền lãi kép (VND)": st.column_config.NumberColumn(format="%d"),
+            },
+        )
 
-        st.subheader("Tiền lãi kép ước tính")
-        st.bar_chart(chart_values, y_label="Tiền lãi (VND)")
+        chart_col, ranking_col = st.columns([1.3, 1])
+        with chart_col:
+            st.subheader("Lãi kép ước tính theo ngân hàng")
+            st.bar_chart(chart_values, y_label="Tiền lãi (VND)")
+        with ranking_col:
+            st.subheader("Mức lãi đang so sánh")
+            for name, rate in sorted(comparison_rates.items(), key=lambda item: item[1], reverse=True):
+                st.write(f"**{name}**")
+                st.caption(f"{rate:.4f}%/năm · {comparison_sources[name]}")
 
         best_bank = max(
             comparison_rates,
@@ -442,15 +599,19 @@ if page == "Tính lãi & So sánh":
         )
         best_rate = comparison_rates[best_bank]
         best_interest = calculate_returns(principal_vnd, int(months), best_rate)[1] - principal_vnd
-        st.success(
-            f"Trong các mức lãi suất đang nhập, {best_bank} có kết quả mô phỏng "
-            f"cao nhất: {best_rate:.4f}%/năm, tiền lãi kép khoảng "
-            f"{best_interest:,.0f} VND."
-        )
+        with st.container(border=True):
+            st.markdown("**Kết quả mô phỏng cao nhất trong các mức đang nhập**")
+            st.markdown(f"### {best_bank} · {best_rate:.4f}%/năm")
+            st.write(f"Tiền lãi kép ước tính: **{best_interest:,.0f} VND**")
+            st.caption("Kết quả này chỉ phản ánh các mức lãi suất đã nhập, không phải khuyến nghị chọn ngân hàng.")
 
 elif page == "Trợ lý AI":
-    st.header("🤖 Trợ lý giải đáp tiết kiệm")
-    st.caption(f"Mô hình: `{get_claude_model()}` · Hỗ trợ giải thích lãi đơn, lãi kép và so sánh phương án gửi.")
+    st.header("Trợ lý giải đáp tiết kiệm")
+    st.markdown(
+        '<div class="section-note">Hỏi về công thức lãi đơn, lãi kép, khác biệt giữa các kỳ hạn hoặc cách đọc kết quả mô phỏng.</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(f"Đang sử dụng {get_claude_model()} · Phản hồi được tạo trực tiếp theo ngữ cảnh khoản gửi đang thiết lập.")
 
     context_text = build_savings_context(
         bank_name=bank_name,
@@ -463,7 +624,7 @@ elif page == "Trợ lý AI":
         comparison_rates=comparison_rates,
     )
 
-    if st.button("Xóa đoạn chat"):
+    if st.button("Làm mới cuộc trò chuyện"):
         st.session_state.chat_messages = [
             {
                 "role": "assistant",
@@ -477,7 +638,9 @@ elif page == "Trợ lý AI":
             st.markdown(msg.get("content", ""))
 
     if get_claude_client() is None:
-        st.info("Chưa cấu hình `ANTHROPIC_API_KEY` trong Streamlit Secrets hoặc biến môi trường.")
+        st.info("Chưa cấu hình ANTHROPIC_API_KEY trong Streamlit Secrets hoặc biến môi trường. Bạn vẫn có thể sử dụng phần tính toán và so sánh.")
+    else:
+        st.success("Trợ lý AI đã sẵn sàng.")
 
     prompt = st.chat_input(
         "Hỏi về lãi đơn/lãi kép, kỳ hạn, rút trước hạn...",
