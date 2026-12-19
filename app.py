@@ -16,9 +16,101 @@ from google.genai import types
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Cơm Tấm Nhà Mình", page_icon="🍚", layout="wide")
-st.title("🍚 Cơm Tấm Nhà Mình")
-st.write("Đặt món trực tuyến, lưu lịch sử đơn hàng và đặt lại món yêu thích.")
+st.set_page_config(
+    page_title="Cơm Tấm Nhà Mình",
+    page_icon="🍚",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# Warm Vietnamese comfort-food visual system: rice-paper cream, grilled-caramel brown and herb green.
+st.markdown(
+    """
+    <style>
+    :root {
+        --comtam-ink: #35271e;
+        --comtam-muted: #807267;
+        --comtam-brown: #875333;
+        --comtam-brown-dark: #60391f;
+        --comtam-orange: #d58a47;
+        --comtam-green: #547b55;
+        --comtam-cream: #fffaf1;
+        --comtam-line: #eee2d1;
+        --comtam-canvas: #f8f4ec;
+    }
+    html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .stApp, [data-testid="stAppViewContainer"] { background: var(--comtam-canvas); color: var(--comtam-ink); }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container { max-width: 1480px; padding-top: 1.7rem; padding-bottom: 3rem; }
+    [data-testid="stSidebar"] { background: #f0e8d9; border-right: 1px solid #e7dcc9; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3 { color: var(--comtam-ink); }
+    [data-testid="stMetric"] {
+        background: #fff; border: 1px solid var(--comtam-line); border-radius: 15px;
+        padding: 16px 18px; box-shadow: 0 4px 16px rgba(78, 52, 29, .04);
+    }
+    [data-testid="stMetricLabel"] { color: var(--comtam-muted); font-weight: 600; }
+    [data-testid="stMetricValue"] { color: var(--comtam-ink); font-weight: 750; }
+    .stTabs [data-baseweb="tab-list"] { gap: 8px; background: #f0e8dc; padding: 6px; border-radius: 14px; }
+    .stTabs [data-baseweb="tab"] { height: 44px; border-radius: 10px; padding: 0 16px; font-weight: 650; color: #745e4c; }
+    .stTabs [aria-selected="true"] { background: #fff; color: var(--comtam-brown-dark); box-shadow: 0 2px 8px rgba(83, 54, 29, .08); }
+    div[data-testid="stForm"], div[data-testid="stDataFrame"] {
+        background: #fff; border: 1px solid var(--comtam-line); border-radius: 15px; overflow: hidden;
+    }
+    div[data-testid="stForm"] { padding: 18px; }
+    [data-testid="stVerticalBlockBorderWrapper"] > div { border-color: var(--comtam-line); border-radius: 15px; }
+    .stButton > button, [data-testid="stFormSubmitButton"] > button, .stDownloadButton > button {
+        min-height: 42px; border-radius: 10px; font-weight: 650; transition: all .15s ease;
+    }
+    .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--comtam-brown); border-color: var(--comtam-brown);
+    }
+    .stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--comtam-orange); color: var(--comtam-brown-dark); }
+    [data-testid="stExpander"] { background: #fff; border: 1px solid var(--comtam-line); border-radius: 13px; }
+    [data-testid="stChatMessage"] { background: #fff; border: 1px solid var(--comtam-line); border-radius: 14px; padding: 12px 14px; }
+    [data-testid="stImage"] img { border-radius: 12px; }
+    .comtam-hero {
+        display:flex; align-items:center; justify-content:space-between; gap:24px;
+        padding:29px 31px; margin:4px 0 23px; border-radius:23px; color:#fff;
+        background:linear-gradient(120deg,#4c3324 0%,#875333 62%,#c17b42 100%);
+        box-shadow:0 12px 28px rgba(91,58,31,.14);
+    }
+    .comtam-hero .eyebrow { color:#f5d9b7; font-size:.72rem; letter-spacing:.17em; font-weight:750; text-transform:uppercase; }
+    .comtam-hero h1 { color:#fff; margin:7px 0 8px; font-size:clamp(1.8rem,3vw,2.5rem); line-height:1.12; font-weight:800; }
+    .comtam-hero p { color:#f8e9d7; margin:0; font-size:.98rem; }
+    .comtam-hero .hero-mark {
+        width:108px; min-width:108px; height:108px; display:grid; place-items:center;
+        border-radius:27px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22); font-size:3.3rem;
+    }
+    .comtam-section-note { color:var(--comtam-muted); font-size:.9rem; margin-top:-8px; margin-bottom:14px; }
+    .comtam-brand { padding:16px; margin-bottom:18px; border-radius:16px; background:#fffaf3; border:1px solid #e7dcc9; }
+    .comtam-brand .brand-icon { font-size:1.75rem; }
+    .comtam-brand .brand-title { color:var(--comtam-ink); font-size:1.05rem; font-weight:850; margin-top:5px; }
+    .comtam-brand .brand-subtitle { color:var(--comtam-muted); font-size:.76rem; margin-top:2px; }
+    .comtam-price { color:var(--comtam-brown); font-weight:800; font-size:1.02rem; }
+    @media (max-width:700px) {
+        .block-container { padding-top:1rem; padding-left:1rem; padding-right:1rem; }
+        .comtam-hero { padding:21px; }
+        .comtam-hero .hero-mark { width:70px; min-width:70px; height:70px; border-radius:18px; font-size:2.1rem; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    """
+    <div class="comtam-hero">
+      <div>
+        <div class="eyebrow">CƠM TẤM NHÀ MÌNH · HƯƠNG VỊ QUEN THUỘC</div>
+        <h1>Bữa ngon mỗi ngày, đặt món thật dễ.</h1>
+        <p>Chọn món yêu thích, thêm món ăn kèm và hoàn tất đơn hàng chỉ trong vài bước.</p>
+      </div>
+      <div class="hero-mark">🍚</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
@@ -291,14 +383,31 @@ if "chat_messages" not in st.session_state:
         }
     ]
 
-page = st.sidebar.radio(
-    "Điều hướng",
-    ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"],
+st.sidebar.markdown(
+    """
+    <div class="comtam-brand">
+      <div class="brand-icon">🍚</div>
+      <div class="brand-title">CƠM TẤM NHÀ MÌNH</div>
+      <div class="brand-subtitle">Đậm đà vị nhà · Mỗi ngày</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
-st.sidebar.caption("Cơm Tấm Nhà Mình · Đặt món nhanh, lưu hóa đơn tiện lợi")
+page = st.sidebar.radio(
+    "Khám phá",
+    ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"],
+    key="page_navigation",
+)
+st.sidebar.caption("Đặt món nhanh · Tích điểm thành viên · Lưu hóa đơn")
+st.sidebar.divider()
+st.sidebar.caption("🎁 1 điểm / 10.000 VND · 100 điểm đổi 10.000 VND")
 
 if page == "Đặt món":
-    st.header("Thực đơn")
+    st.header("Thực đơn hôm nay")
+    st.markdown(
+        '<div class="comtam-section-note">Chọn số lượng món bạn muốn dùng. Giá bán được hiển thị rõ ràng ngay trên từng thẻ món.</div>',
+        unsafe_allow_html=True,
+    )
     if not menu:
         st.info("Menu hiện chưa có món nào. Vui lòng quay lại sau.")
     quantities = {}
@@ -306,25 +415,26 @@ if page == "Đặt món":
         category_items = [item for item in menu if item["category"] == category]
         if not category_items:
             continue
-        st.subheader(category)
+        st.subheader("Món chính & món thêm" if category == "Món ăn" else "Thức uống")
         cards = st.columns(3)
         for index, item in enumerate(category_items):
             with cards[index % len(cards)]:
-                image_url = bing_image_url(item["image_query"], BING_ENDPOINT, BING_API_KEY)
-                if image_url:
-                    st.image(image_url, use_container_width=True)
-                else:
-                    search_url = "https://www.bing.com/images/search?" + urlencode({"q": item["image_query"]})
-                    st.markdown(f"[🔎 Xem ảnh minh họa trên Bing]({search_url})")
-                st.markdown(f"**{item['name']}**")
-                st.write(f"Giá: **{money(item['price'])}**")
-                quantities[item["id"]] = st.number_input(
-                    "Số lượng",
-                    min_value=0,
-                    value=0,
-                    step=1,
-                    key=f"quantity_{item['id']}",
-                )
+                with st.container(border=True):
+                    image_url = bing_image_url(item["image_query"], BING_ENDPOINT, BING_API_KEY)
+                    if image_url:
+                        st.image(image_url, use_container_width=True)
+                    else:
+                        search_url = "https://www.bing.com/images/search?" + urlencode({"q": item["image_query"]})
+                        st.markdown(f"[🔎 Xem ảnh minh họa trên Bing]({search_url})")
+                    st.markdown(f"**{item['name']}**")
+                    st.markdown(f'<div class="comtam-price">{money(item["price"])}</div>', unsafe_allow_html=True)
+                    quantities[item["id"]] = st.number_input(
+                        "Số lượng phần",
+                        min_value=0,
+                        value=0,
+                        step=1,
+                        key=f"quantity_{item['id']}",
+                    )
     selected_items = [
         (item, int(quantities.get(item["id"], 0)))
         for item in menu
@@ -332,11 +442,25 @@ if page == "Đặt món":
     ]
     total = sum(int(item["price"]) * quantity for item, quantity in selected_items)
     st.divider()
-    st.subheader("Xác nhận đơn hàng")
+    st.subheader("Giỏ hàng & xác nhận đơn")
+    st.markdown(
+        '<div class="comtam-section-note">Kiểm tra các món đã chọn, nhập thông tin thành viên nếu muốn tích điểm và xác nhận thanh toán.</div>',
+        unsafe_allow_html=True,
+    )
     if not selected_items:
         st.info("Chọn số lượng món ở phía trên để tạo đơn hàng.")
     else:
-        st.write(f"**Tạm tính: {money(total)}**")
+        selected_summary = [
+            {
+                "Món": item["name"],
+                "Số lượng": quantity,
+                "Đơn giá": money(item["price"]),
+                "Thành tiền": money(int(item["price"]) * quantity),
+            }
+            for item, quantity in selected_items
+        ]
+        st.dataframe(selected_summary, use_container_width=True, hide_index=True)
+        st.metric("Tạm tính đơn hàng", money(total))
         customer_name = st.text_input(
             "Tên khách hàng (không bắt buộc)",
             key="order_customer_name",
@@ -420,7 +544,11 @@ if page == "Đặt món":
         )
 
 elif page == "Lịch sử đơn hàng":
-    st.header("📜 Lịch sử đơn hàng")
+    st.header("Đơn hàng của bạn")
+    st.markdown(
+        '<div class="comtam-section-note">Xem lại các đơn đã đặt trong phiên hiện tại, tải hóa đơn hoặc đặt lại những món quen thuộc.</div>',
+        unsafe_allow_html=True,
+    )
     st.caption(
         "Lịch sử này hiển thị các đơn được đặt trong phiên trình duyệt hiện tại. "
         "Quản trị viên có thể tra cứu toàn bộ đơn hàng trong trang Admin."
@@ -466,8 +594,12 @@ elif page == "Lịch sử đơn hàng":
                     st.rerun()
 
 elif page == "Trợ lý AI":
-    st.header("🤖 Trợ lý tư vấn Cơm Tấm Nhà Mình")
-    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Hỗ trợ gợi ý món ăn, đồ uống, giá cả và điểm thưởng.")
+    st.header("Trợ lý chọn món Nhà Mình")
+    st.markdown(
+        '<div class="comtam-section-note">Hỏi về thực đơn, giá món, gợi ý bữa ăn hoặc cách sử dụng điểm thành viên.</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(f"Đang sử dụng {GEMINI_MODEL}. Trợ lý chỉ tư vấn dựa trên thực đơn và chính sách hiện tại của quán.")
 
     col_act1, col_act2 = st.columns([1, 4])
     if col_act1.button("Xóa đoạn chat"):
@@ -497,7 +629,11 @@ elif page == "Trợ lý AI":
             st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
 elif page == "Admin":
-    st.header("🔐 Trung tâm quản trị")
+    st.header("Trung tâm quản trị")
+    st.markdown(
+        '<div class="comtam-section-note">Theo dõi hiệu quả bán hàng, quản lý thực đơn và tra cứu khách hàng từ một nơi.</div>',
+        unsafe_allow_html=True,
+    )
     admin_password = get_secret("ADMIN_PASSWORD")
     if not admin_password:
         st.error(
@@ -523,10 +659,14 @@ elif page == "Admin":
             st.session_state.is_admin = False
             st.rerun()
         dashboard_tab, menu_tab, orders_tab = st.tabs(
-            ["📊 Tổng quan & phân tích", "🍽️ Quản lý thực đơn", "🧾 Đơn hàng & khách hàng"]
+            ["📈 Tổng quan & phân tích", "🍽️ Thực đơn & giá bán", "🧾 Đơn hàng & khách hàng"]
         )
         with dashboard_tab:
-            st.subheader("Phân tích doanh thu và hiệu quả bán hàng")
+            st.subheader("Tổng quan kinh doanh")
+            st.markdown(
+                '<div class="comtam-section-note">Theo dõi doanh thu thực nhận, giá trị đơn trung bình, khách thành viên và xu hướng bán hàng theo kỳ.</div>',
+                unsafe_allow_html=True,
+            )
             date_col1, date_col2 = st.columns(2)
             with date_col1:
                 start_date = st.date_input(
@@ -573,6 +713,7 @@ elif page == "Admin":
             kpi7.metric("Điểm đã sử dụng", f"{points_redeemed:,}")
             st.divider()
             st.markdown("**Xu hướng doanh thu theo ngày**")
+            st.caption("Khoảng thời gian áp dụng cho các chỉ số, biểu đồ, món bán chạy và bảng đơn hàng bên dưới.")
             daily_revenue = {}
             for order in period_orders:
                 day = order_date(order)
@@ -590,6 +731,7 @@ elif page == "Admin":
                 st.info("Không có dữ liệu bán hàng trong khoảng thời gian đã chọn.")
             st.divider()
             st.markdown("**Món bán chạy và doanh thu theo món**")
+            st.caption("Dữ liệu giúp nhận diện món được chọn nhiều và nhóm sản phẩm đóng góp doanh số.")
             item_stats = {}
             category_stats = {}
             for order in period_orders:
@@ -656,7 +798,11 @@ elif page == "Admin":
             else:
                 st.info("Không có đơn hàng để xuất báo cáo.")
         with menu_tab:
-            st.subheader("Danh sách thực đơn hiện tại")
+            st.subheader("Danh mục món đang kinh doanh")
+            st.markdown(
+                '<div class="comtam-section-note">Thêm món mới, đổi tên, cập nhật danh mục, giá bán hoặc xóa món không còn phục vụ.</div>',
+                unsafe_allow_html=True,
+            )
             if menu:
                 menu_rows = [
                     {
@@ -767,6 +913,10 @@ elif page == "Admin":
                             st.error(f"Không thể xóa món: {exc}")
         with orders_tab:
             st.subheader("Tra cứu đơn hàng và khách hàng")
+            st.markdown(
+                '<div class="comtam-section-note">Tìm đơn theo mã đơn, tên khách hoặc số điện thoại; xem chi tiết, tải hóa đơn và xuất danh sách CSV.</div>',
+                unsafe_allow_html=True,
+            )
             all_orders = sorted(
                 load_orders(),
                 key=lambda order: order.get("created_at", ""),
@@ -841,7 +991,7 @@ elif page == "Admin":
                         )
 
 st.caption(
-    "Điểm thành viên: 1 điểm cho mỗi 10.000 VND thanh toán; 100 điểm đổi 10.000 VND. "
+    "Cơm Tấm Nhà Mình · Điểm thành viên: 1 điểm cho mỗi 10.000 VND thanh toán; 100 điểm đổi 10.000 VND. "
     "Bản demo tra cứu điểm bằng số điện thoại nhưng chưa có xác minh OTP; cần bổ sung "
     "xác thực khách hàng trước khi dùng trong hoạt động kinh doanh thực tế. "
     "Dữ liệu menu được lưu trong menu.json và đơn hàng/điểm thưởng trong orders.json. "
