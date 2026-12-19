@@ -1,3 +1,4 @@
+import base64
 import csv
 import hmac
 import io
@@ -15,6 +16,7 @@ from google import genai
 from google.genai import types
 import pandas as pd
 import streamlit as st
+from supabase import create_client
 
 st.set_page_config(
     page_title="Cơm Tấm Nhà Mình",
@@ -140,8 +142,112 @@ def load_json(path, default):
         return default
 
 
+def _validate_backend_supabase_key(api_key):
+    """Require a server-only Supabase secret or legacy service_role key."""
+    if api_key.startswith("sb_secret_"):
+        return
+    try:
+        payload = api_key.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        if claims.get("role") == "service_role":
+            return
+    except (IndexError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    raise RuntimeError(
+        "SUPABASE_KEY phải là secret key (sb_secret_...) hoặc legacy service_role key. "
+        "Không dùng anon/publishable key vì dữ liệu đơn hàng và điểm thành viên cần được bảo vệ."
+    )
+
+
+@st.cache_resource(show_spinner=False)
+def _create_supabase_client(url, api_key):
+    return create_client(url, api_key)
+
+
+def get_supabase_client():
+    """Tạo Supabase client phía máy chủ; trả None khi chưa cấu hình."""
+    url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not url and not api_key:
+        return None
+    if not url or not api_key:
+        raise RuntimeError("Cần cấu hình cả SUPABASE_URL và SUPABASE_KEY trong Streamlit Secrets.")
+    _validate_backend_supabase_key(api_key)
+    return _create_supabase_client(url, api_key)
+
+
+def _fetch_supabase_rows(client, table_name, order_by=None, descending=False):
+    """Đọc đủ dữ liệu theo từng trang, không giới hạn ở 1.000 dòng đầu."""
+    rows = []
+    page_size = 1000
+    offset = 0
+    while True:
+        query = client.table(table_name).select("*")
+        if order_by:
+            query = query.order(order_by, desc=descending)
+        batch = query.range(offset, offset + page_size - 1).execute().data or []
+        rows.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += page_size
+    return rows
+
+
+def _load_comtam_menu_from_supabase(client):
+    settings = (
+        client.table("comtam_app_settings")
+        .select("menu_seeded")
+        .eq("id", "default")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    menu_rows = _fetch_supabase_rows(client, "comtam_menu", "name")
+    if not settings or not settings[0].get("menu_seeded", False):
+        if not menu_rows:
+            menu_rows = [item.copy() for item in DEFAULT_MENU]
+            client.table("comtam_menu").upsert(menu_rows, on_conflict="id").execute()
+        client.table("comtam_app_settings").upsert(
+            {"id": "default", "menu_seeded": True},
+            on_conflict="id",
+        ).execute()
+    return _fetch_supabase_rows(client, "comtam_menu", "name")
+
+
+def _save_comtam_menu_to_supabase(client, menu_items):
+    existing_rows = _fetch_supabase_rows(client, "comtam_menu")
+    desired_ids = {item["id"] for item in menu_items}
+    for row in existing_rows:
+        if row["id"] not in desired_ids:
+            client.table("comtam_menu").delete().eq("id", row["id"]).execute()
+    if menu_items:
+        client.table("comtam_menu").upsert(menu_items, on_conflict="id").execute()
+
+
+def save_order_record(order, order_records):
+    """Lưu riêng đơn mới; không ghi đè toàn bộ lịch sử đơn hàng."""
+    client = get_supabase_client()
+    if client:
+        client.table("comtam_orders").insert(order).execute()
+        order_records.append(order)
+        return
+    order_records.append(order)
+    atomic_save_json(ORDERS_FILE, order_records)
+
+
 def atomic_save_json(path, data):
-    """Ghi tệp tạm rồi thay thế để giảm nguy cơ dữ liệu bị ghi dở."""
+    """Lưu lên Supabase nếu đã cấu hình; nếu không dùng JSON cục bộ."""
+    client = get_supabase_client()
+    if client and path.name == MENU_FILE.name:
+        _save_comtam_menu_to_supabase(client, data)
+        return
+    if client and path.name == ORDERS_FILE.name:
+        if data:
+            client.table("comtam_orders").upsert(data, on_conflict="order_id").execute()
+        return
+
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(path.suffix + ".tmp")
     with temporary_path.open("w", encoding="utf-8") as file:
@@ -150,6 +256,9 @@ def atomic_save_json(path, data):
 
 
 def load_menu():
+    client = get_supabase_client()
+    if client:
+        return _load_comtam_menu_from_supabase(client)
     menu = load_json(MENU_FILE, None)
     if menu is None:
         atomic_save_json(MENU_FILE, DEFAULT_MENU)
@@ -165,6 +274,9 @@ def load_menu():
 
 
 def load_orders():
+    client = get_supabase_client()
+    if client:
+        return _fetch_supabase_rows(client, "comtam_orders", "created_at", True)
     orders = load_json(ORDERS_FILE, [])
     return orders if isinstance(orders, list) else []
 
@@ -358,6 +470,12 @@ def make_order(items, customer_name, customer_phone="", redeemed_points=0):
     }
 
 
+try:
+    SUPABASE_CLIENT = get_supabase_client()
+except RuntimeError as exc:
+    st.error(f"Lỗi cấu hình Supabase: {exc}")
+    st.stop()
+
 menu = load_menu()
 orders = load_orders()
 
@@ -399,6 +517,10 @@ page = st.sidebar.radio(
     key="page_navigation",
 )
 st.sidebar.caption("Đặt món nhanh · Tích điểm thành viên · Lưu hóa đơn")
+if SUPABASE_CLIENT:
+    st.sidebar.success("Dữ liệu đang được lưu trên Supabase.")
+else:
+    st.sidebar.warning("Đang dùng JSON cục bộ. Cấu hình SUPABASE_URL và SUPABASE_KEY để bật Supabase.")
 st.sidebar.divider()
 st.sidebar.caption("🎁 1 điểm / 10.000 VND · 100 điểm đổi 10.000 VND")
 
@@ -512,8 +634,7 @@ if page == "Đặt món":
                     int(redeem_points),
                 )
                 try:
-                    orders.append(order)
-                    atomic_save_json(ORDERS_FILE, orders)
+                    save_order_record(order, orders)
                     st.session_state.customer_order_ids.append(order["order_id"])
                     st.session_state.last_order = order
                     st.session_state["clear_cart_on_next_run"] = True
@@ -530,7 +651,7 @@ if page == "Đặt món":
                         mime="text/plain; charset=utf-8",
                         key=f"receipt_{order['order_id']}",
                     )
-                except OSError as exc:
+                except Exception as exc:
                     st.error(f"Không thể lưu đơn hàng: {exc}")
     if "last_order" in st.session_state and not selected_items:
         last_order = st.session_state.last_order
@@ -841,7 +962,7 @@ elif page == "Admin":
                         atomic_save_json(MENU_FILE, menu)
                         st.success("Đã thêm món mới.")
                         st.rerun()
-                    except OSError as exc:
+                    except Exception as exc:
                         st.error(f"Không thể lưu menu: {exc}")
             st.divider()
             st.subheader("✏️ Chỉnh sửa tên món, danh mục và giá bán")
@@ -895,7 +1016,7 @@ elif page == "Admin":
                             atomic_save_json(MENU_FILE, updated_menu)
                             st.success("Đã cập nhật thông tin và giá món.")
                             st.rerun()
-                        except OSError as exc:
+                        except Exception as exc:
                             st.error(f"Không thể lưu thay đổi: {exc}")
                 with st.form("admin_delete_menu"):
                     confirm_delete = st.checkbox(f"Tôi xác nhận xóa món: {selected_item['name']}")
@@ -909,7 +1030,7 @@ elif page == "Admin":
                             atomic_save_json(MENU_FILE, updated_menu)
                             st.success("Đã xóa món khỏi thực đơn. Lịch sử các đơn cũ vẫn được giữ nguyên.")
                             st.rerun()
-                        except OSError as exc:
+                        except Exception as exc:
                             st.error(f"Không thể xóa món: {exc}")
         with orders_tab:
             st.subheader("Tra cứu đơn hàng và khách hàng")
