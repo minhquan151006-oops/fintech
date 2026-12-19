@@ -179,20 +179,41 @@ def _fetch_supabase_rows(client, table_name: str, order_by: str = None, descendi
 
 
 def _load_milktea_menu_from_supabase(client, default):
+    settings_rows = (
+        client.table("milktea_app_settings")
+        .select("id,menu_seeded,toppings_seeded")
+        .eq("id", "default")
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    settings = settings_rows[0] if settings_rows else {}
     drink_rows = _fetch_supabase_rows(client, "milktea_drinks", "name")
     topping_rows = _fetch_supabase_rows(client, "milktea_toppings", "name")
-    if not drink_rows and default.get("drinks"):
-        drink_rows = [
-            {"name": name, "prices": info.get("prices", {}), "image": info.get("image", "")}
-            for name, info in default["drinks"].items()
-        ]
-        client.table("milktea_drinks").upsert(drink_rows, on_conflict="name").execute()
-    if not topping_rows and default.get("toppings"):
-        topping_rows = [
-            {"name": name, "price": int(price)}
-            for name, price in default["toppings"].items()
-        ]
-        client.table("milktea_toppings").upsert(topping_rows, on_conflict="name").execute()
+
+    # Seed defaults only once. If an admin intentionally removes every item,
+    # the empty menu remains empty on later app restarts.
+    if not settings.get("menu_seeded", False):
+        if not drink_rows and default.get("drinks"):
+            drink_rows = [
+                {"name": name, "prices": info.get("prices", {}), "image": info.get("image", "")}
+                for name, info in default["drinks"].items()
+            ]
+            client.table("milktea_drinks").upsert(drink_rows, on_conflict="name").execute()
+        if not settings.get("toppings_seeded", False) and not topping_rows and default.get("toppings"):
+            topping_rows = [
+                {"name": name, "price": int(price)}
+                for name, price in default["toppings"].items()
+            ]
+            client.table("milktea_toppings").upsert(topping_rows, on_conflict="name").execute()
+        client.table("milktea_app_settings").upsert(
+            {"id": "default", "menu_seeded": True, "toppings_seeded": True},
+            on_conflict="id",
+        ).execute()
+        drink_rows = _fetch_supabase_rows(client, "milktea_drinks", "name")
+        topping_rows = _fetch_supabase_rows(client, "milktea_toppings", "name")
+
     return {
         "drinks": {
             row["name"]: {
@@ -772,7 +793,7 @@ if page == "Đặt món":
             use_container_width=True,
             disabled=not customer or (bool(phone_input.strip()) and not normalized_phone),
         ):
-            created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            created_at = datetime.now().astimezone().isoformat(timespec="seconds")
             order_id = uuid4().hex[:8].upper()
             order = {
                 "order_id": order_id,
