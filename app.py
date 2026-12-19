@@ -476,8 +476,18 @@ except RuntimeError as exc:
     st.error(f"Lỗi cấu hình Supabase: {exc}")
     st.stop()
 
-menu = load_menu()
-orders = load_orders()
+try:
+    menu = load_menu()
+    orders = load_orders()
+except Exception as exc:
+    logger.exception("Không thể tải dữ liệu Cơm Tấm từ Supabase")
+    st.error(
+        "Không thể tải dữ liệu Cơm Tấm từ Supabase. Hãy kiểm tra đã chạy "
+        "supabase/schema.sql, Data API đã expose schema public, và SUPABASE_KEY "
+        "là secret/service_role key. Chi tiết lỗi:"
+    )
+    st.code(str(exc))
+    st.stop()
 
 # Reset cart on the next run, before quantity widgets are created.
 if st.session_state.pop("clear_cart_on_next_run", False):
@@ -518,9 +528,9 @@ page = st.sidebar.radio(
 )
 st.sidebar.caption("Đặt món nhanh · Tích điểm thành viên · Lưu hóa đơn")
 if SUPABASE_CLIENT:
-    st.sidebar.success("Dữ liệu đang được lưu trên Supabase.")
+    st.sidebar.success("Đã kết nối Supabase · menu, đơn hàng và điểm thưởng được lưu tập trung.")
 else:
-    st.sidebar.warning("Đang dùng JSON cục bộ. Cấu hình SUPABASE_URL và SUPABASE_KEY để bật Supabase.")
+    st.sidebar.warning("Chế độ JSON cục bộ đang hoạt động. Thêm SUPABASE_URL và SUPABASE_KEY để bật lưu trữ tập trung.")
 st.sidebar.divider()
 st.sidebar.caption("🎁 1 điểm / 10.000 VND · 100 điểm đổi 10.000 VND")
 
