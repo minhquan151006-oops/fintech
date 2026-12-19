@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from html import escape
+import base64
 import hmac
 import json
 import os
@@ -10,6 +11,7 @@ from uuid import uuid4
 from google import genai
 from google.genai import types
 import streamlit as st
+from supabase import create_client
 
 st.set_page_config(
     page_title="Trà Sữa Milktea",
@@ -124,6 +126,110 @@ def get_secret(name: str) -> str:
     return os.getenv(name, "")
 
 
+def _validate_backend_supabase_key(api_key: str) -> None:
+    """Require a server-only Supabase secret or legacy service_role key."""
+    if api_key.startswith("sb_secret_"):
+        return
+    try:
+        payload = api_key.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        if claims.get("role") == "service_role":
+            return
+    except (IndexError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    raise RuntimeError(
+        "SUPABASE_KEY phải là secret key (sb_secret_...) hoặc legacy service_role key. "
+        "Không dùng anon/publishable key vì dữ liệu đơn hàng và điểm thành viên cần được bảo vệ."
+    )
+
+
+@st.cache_resource(show_spinner=False)
+def _create_supabase_client(url: str, api_key: str):
+    return create_client(url, api_key)
+
+
+def get_supabase_client():
+    """Return a server-side Supabase client, or None when not configured."""
+    url = get_secret("SUPABASE_URL").rstrip("/")
+    api_key = get_secret("SUPABASE_KEY")
+    if not url and not api_key:
+        return None
+    if not url or not api_key:
+        raise RuntimeError("Cần cấu hình cả SUPABASE_URL và SUPABASE_KEY trong Streamlit Secrets.")
+    _validate_backend_supabase_key(api_key)
+    return _create_supabase_client(url, api_key)
+
+
+def _fetch_supabase_rows(client, table_name: str, order_by: str = None, descending: bool = False):
+    """Fetch all rows in pages so the customer and admin views stay complete."""
+    rows = []
+    page_size = 1000
+    offset = 0
+    while True:
+        query = client.table(table_name).select("*")
+        if order_by:
+            query = query.order(order_by, desc=descending)
+        batch = query.range(offset, offset + page_size - 1).execute().data or []
+        rows.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += page_size
+    return rows
+
+
+def _load_milktea_menu_from_supabase(client, default):
+    drink_rows = _fetch_supabase_rows(client, "milktea_drinks", "name")
+    topping_rows = _fetch_supabase_rows(client, "milktea_toppings", "name")
+    if not drink_rows and default.get("drinks"):
+        drink_rows = [
+            {"name": name, "prices": info.get("prices", {}), "image": info.get("image", "")}
+            for name, info in default["drinks"].items()
+        ]
+        client.table("milktea_drinks").upsert(drink_rows, on_conflict="name").execute()
+    if not topping_rows and default.get("toppings"):
+        topping_rows = [
+            {"name": name, "price": int(price)}
+            for name, price in default["toppings"].items()
+        ]
+        client.table("milktea_toppings").upsert(topping_rows, on_conflict="name").execute()
+    return {
+        "drinks": {
+            row["name"]: {
+                "prices": row.get("prices") or {},
+                "image": row.get("image") or "",
+            }
+            for row in drink_rows
+        },
+        "toppings": {
+            row["name"]: int(row.get("price", 0) or 0)
+            for row in topping_rows
+        },
+    }
+
+
+def _sync_named_rows(client, table_name: str, records: list) -> None:
+    """Upsert current menu rows and remove names deleted by the admin."""
+    existing_rows = _fetch_supabase_rows(client, table_name, "name")
+    desired_names = {row["name"] for row in records}
+    for row in existing_rows:
+        if row["name"] not in desired_names:
+            client.table(table_name).delete().eq("name", row["name"]).execute()
+    if records:
+        client.table(table_name).upsert(records, on_conflict="name").execute()
+
+
+def save_order_record(order: dict, order_records: list) -> None:
+    """Persist one new order without rewriting the complete order history."""
+    client = get_supabase_client()
+    if client:
+        client.table("milktea_orders").insert(order).execute()
+        order_records.append(order)
+        return
+    order_records.append(order)
+    write_json(ORDERS_FILE, order_records)
+
+
 def get_api_key() -> str:
     return get_secret("GOOGLE_API_KEY") or get_secret("GEMINI_API_KEY")
 
@@ -136,6 +242,12 @@ def get_ai_client():
 
 
 def read_json(path: Path, default):
+    client = get_supabase_client()
+    if client and path.name == MENU_FILE.name:
+        return _load_milktea_menu_from_supabase(client, default)
+    if client and path.name == ORDERS_FILE.name:
+        return _fetch_supabase_rows(client, "milktea_orders", "created_at", True)
+
     if not path.exists():
         return default.copy() if isinstance(default, dict) else list(default)
     try:
@@ -147,6 +259,24 @@ def read_json(path: Path, default):
 
 
 def write_json(path: Path, data) -> None:
+    client = get_supabase_client()
+    if client and path.name == MENU_FILE.name:
+        drink_rows = [
+            {"name": name, "prices": info.get("prices", {}), "image": info.get("image", "")}
+            for name, info in data.get("drinks", {}).items()
+        ]
+        topping_rows = [
+            {"name": name, "price": int(price)}
+            for name, price in data.get("toppings", {}).items()
+        ]
+        _sync_named_rows(client, "milktea_drinks", drink_rows)
+        _sync_named_rows(client, "milktea_toppings", topping_rows)
+        return
+    if client and path.name == ORDERS_FILE.name:
+        if data:
+            client.table("milktea_orders").upsert(data, on_conflict="order_id").execute()
+        return
+
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = path.with_suffix(path.suffix + ".tmp")
     with temp_path.open("w", encoding="utf-8") as file:
@@ -320,6 +450,12 @@ h1 {{text-align:center;font-size:19px}} table {{width:100%;border-collapse:colla
 <p class="total">TỔNG THANH TOÁN: {vnd(total)}</p><p class="center">Hẹn gặp lại quý khách ❤️</p></body></html>"""
 
 
+try:
+    SUPABASE_CLIENT = get_supabase_client()
+except RuntimeError as exc:
+    st.error(f"Lỗi cấu hình Supabase: {exc}")
+    st.stop()
+
 menu_data = load_menu()
 DRINKS = menu_data["drinks"]
 TOPPINGS = menu_data["toppings"]
@@ -369,6 +505,10 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
     page = st.radio("Khám phá", ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"], key="page_navigation")
+    if SUPABASE_CLIENT:
+        st.success("Dữ liệu đang được lưu trên Supabase.")
+    else:
+        st.warning("Đang dùng JSON cục bộ. Cấu hình SUPABASE_URL và SUPABASE_KEY để bật đồng bộ Supabase.")
     st.divider()
     st.header("🍹 Menu thức uống")
     if DRINKS:
@@ -648,8 +788,7 @@ if page == "Đặt món":
                 "total": payable_total,
             }
             try:
-                orders.append(order)
-                write_json(ORDERS_FILE, orders)
+                save_order_record(order, orders)
                 st.session_state.customer_order_ids.append(order_id)
                 st.session_state.last_receipt = make_receipt_html(
                     order["items"],
@@ -672,8 +811,8 @@ if page == "Đặt món":
                     file_name=f"hoa-don-{order_id}.html",
                     mime="text/html",
                 )
-            except OSError as exc:
-                st.error(f"Không thể lưu đơn hàng: {exc}")
+            except Exception as exc:
+                st.error(f"Không thể lưu đơn hàng lên hệ thống: {exc}")
         if not customer:
             st.caption("Nhập tên khách hàng để xác nhận và lưu đơn.")
 
