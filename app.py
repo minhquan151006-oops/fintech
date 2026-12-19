@@ -477,10 +477,20 @@ except RuntimeError as exc:
     st.error(f"Lỗi cấu hình Supabase: {exc}")
     st.stop()
 
-menu_data = load_menu()
-DRINKS = menu_data["drinks"]
-TOPPINGS = menu_data["toppings"]
-orders = read_json(ORDERS_FILE, [])
+try:
+    menu_data = load_menu()
+    DRINKS = menu_data["drinks"]
+    TOPPINGS = menu_data["toppings"]
+    orders = read_json(ORDERS_FILE, [])
+except Exception as exc:
+    logger.exception("Không thể tải dữ liệu từ Supabase")
+    st.error(
+        "Không thể tải dữ liệu Milk Tea từ Supabase. Hãy kiểm tra đã chạy "
+        "supabase/schema.sql, Data API đã expose schema public, và SUPABASE_KEY "
+        "là secret/service_role key. Chi tiết lỗi:"
+    )
+    st.code(str(exc))
+    st.stop()
 
 if "cart" not in st.session_state:
     st.session_state.cart = []
@@ -527,9 +537,9 @@ with st.sidebar:
     )
     page = st.radio("Khám phá", ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"], key="page_navigation")
     if SUPABASE_CLIENT:
-        st.success("Dữ liệu đang được lưu trên Supabase.")
+        st.success("Đã kết nối Supabase · dữ liệu menu, đơn hàng và điểm thưởng được lưu tập trung.")
     else:
-        st.warning("Đang dùng JSON cục bộ. Cấu hình SUPABASE_URL và SUPABASE_KEY để bật đồng bộ Supabase.")
+        st.warning("Chế độ JSON cục bộ đang hoạt động. Thêm SUPABASE_URL và SUPABASE_KEY để bật lưu trữ tập trung.")
     st.divider()
     st.header("🍹 Menu thức uống")
     if DRINKS:
