@@ -11,7 +11,64 @@ from google import genai
 from google.genai import types
 import streamlit as st
 
-st.set_page_config(page_title="Trà Sữa Milktea", page_icon="🧋", layout="wide")
+st.set_page_config(
+    page_title="Trà Sữa Milktea",
+    page_icon="🧋",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# A playful but readable storefront system: cream canvas, tea-brown text and soft pink accents.
+st.markdown(
+    """
+    <style>
+    :root {
+        --tea-ink: #39251f; --tea-muted: #806d65; --tea-brown: #75483a;
+        --tea-brown-dark: #513126; --tea-pink: #d98c9c; --tea-line: #eee1d8;
+        --tea-canvas: #faf6f1;
+    }
+    html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .stApp, [data-testid="stAppViewContainer"] { background: var(--tea-canvas); color: var(--tea-ink); }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container { max-width: 1480px; padding-top: 1.7rem; padding-bottom: 3rem; }
+    [data-testid="stSidebar"] { background: #f3e9e1; border-right: 1px solid #eadbd0; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3 { color: var(--tea-ink); }
+    [data-testid="stMetric"] { background: #fff; border: 1px solid var(--tea-line); border-radius: 16px; padding: 16px 18px; box-shadow: 0 4px 16px rgba(78,47,34,.04); }
+    [data-testid="stMetricLabel"] { color: var(--tea-muted); font-weight: 600; }
+    [data-testid="stMetricValue"] { color: var(--tea-ink); font-weight: 750; }
+    .stTabs [data-baseweb="tab-list"] { gap: 8px; background: #f4e9e5; padding: 6px; border-radius: 14px; }
+    .stTabs [data-baseweb="tab"] { height: 43px; border-radius: 10px; padding: 0 16px; font-weight: 650; color: #765c53; }
+    .stTabs [aria-selected="true"] { background: #fff; color: var(--tea-brown-dark); box-shadow: 0 2px 8px rgba(83,47,34,.08); }
+    div[data-testid="stForm"], div[data-testid="stDataFrame"] { background: #fff; border: 1px solid var(--tea-line); border-radius: 16px; overflow: hidden; }
+    div[data-testid="stForm"] { padding: 18px; }
+    .stButton > button, [data-testid="stFormSubmitButton"] > button, .stDownloadButton > button { min-height: 42px; border-radius: 11px; font-weight: 650; transition: all .15s ease; }
+    .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] { background: var(--tea-brown); border-color: var(--tea-brown); }
+    .stButton > button:hover, .stDownloadButton > button:hover { border-color: var(--tea-pink); color: var(--tea-brown-dark); }
+    [data-testid="stProgressBar"] > div > div { background: var(--tea-pink); border-radius: 99px; }
+    [data-testid="stExpander"] { background: #fff; border: 1px solid var(--tea-line); border-radius: 13px; }
+    [data-testid="stChatMessage"] { background: #fff; border: 1px solid var(--tea-line); border-radius: 14px; padding: 12px 14px; }
+    [data-testid="stImage"] img { border-radius: 13px; }
+    .tea-hero { display:flex; align-items:center; justify-content:space-between; gap:22px; padding:28px 30px; margin:4px 0 22px; border-radius:23px; color:white; background:linear-gradient(118deg,#4b2c24 0%,#865346 66%,#c17c83 100%); box-shadow:0 12px 28px rgba(91,52,42,.13); }
+    .tea-hero .eyebrow { color:#f4d9d9; font-size:.72rem; letter-spacing:.17em; font-weight:750; text-transform:uppercase; }
+    .tea-hero h1 { color:white; margin:7px 0 8px; font-size:clamp(1.8rem,3vw,2.5rem); line-height:1.12; font-weight:800; }
+    .tea-hero p { color:#fae9e6; margin:0; font-size:.98rem; }
+    .tea-hero .hero-cup { width:106px; min-width:106px; height:106px; border-radius:27px; display:grid; place-items:center; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22); font-size:3.3rem; }
+    .tea-section-note { color:var(--tea-muted); font-size:.9rem; margin-top:-8px; margin-bottom:14px; }
+    .tea-brand { background:#fffaf6; border:1px solid #eadbd0; border-radius:16px; padding:16px; margin-bottom:18px; }
+    .tea-brand .brand-icon { font-size:1.75rem; }
+    .tea-brand .brand-title { color:var(--tea-ink); font-weight:850; font-size:1.1rem; margin-top:4px; letter-spacing:.04em; }
+    .tea-brand .brand-subtitle { color:var(--tea-muted); font-size:.76rem; margin-top:2px; }
+    .tea-price { color:var(--tea-brown); font-weight:750; }
+    @media (max-width:700px) {
+      .block-container { padding-top:1rem; padding-left:1rem; padding-right:1rem; }
+      .tea-hero { padding:21px; }
+      .tea-hero .hero-cup { width:70px; min-width:70px; height:70px; font-size:2.1rem; border-radius:18px; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
@@ -286,11 +343,32 @@ if "_pending_customer_name" in st.session_state:
 if "_pending_customer_phone" in st.session_state:
     st.session_state.customer_phone_input = st.session_state.pop("_pending_customer_phone")
 
-st.title("🧋 Trà Sữa Milktea")
-st.write("Chọn thức uống, tùy chỉnh đường/đá và topping, nhận gợi ý cá nhân hóa và lưu lại lịch sử đơn hàng.")
+st.markdown(
+    """
+    <div class="tea-hero">
+      <div>
+        <div class="eyebrow">MILKTEA · YOUR DAILY LITTLE TREAT</div>
+        <h1>Một ly ngon, đúng gu của bạn.</h1>
+        <p>Khám phá thức uống yêu thích, cá nhân hóa từng chi tiết và tích điểm cho mỗi lần ghé thăm.</p>
+      </div>
+      <div class="hero-cup">🧋</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 with st.sidebar:
-    page = st.radio("Điều hướng", ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"], key="page_navigation")
+    st.markdown(
+        """
+        <div class="tea-brand">
+          <div class="brand-icon">🧋</div>
+          <div class="brand-title">MILKTEA</div>
+          <div class="brand-subtitle">Freshly mixed · Made for you</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    page = st.radio("Khám phá", ["Đặt món", "Lịch sử đơn hàng", "Trợ lý AI", "Admin"], key="page_navigation")
     st.divider()
     st.header("🍹 Menu thức uống")
     if DRINKS:
@@ -298,15 +376,25 @@ with st.sidebar:
         image_url = DRINKS[preview_drink].get("image", "")
         if image_url:
             st.image(image_url, use_container_width=True)
-    st.caption("Ảnh minh họa; quản trị viên có thể cập nhật URL ảnh trong trang Admin.")
+    st.caption("Ảnh menu có thể được cập nhật trong khu vực Admin.")
+    st.divider()
+    st.caption("🎁 Tích 1 điểm / 10.000 ₫ · 100 điểm đổi 10.000 ₫")
 
 if page == "Đặt món":
-    customer = st.text_input("Tên khách hàng:", key="customer_name").strip()
-    phone_input = st.text_input(
-        "Số điện thoại thành viên (không bắt buộc):",
-        key="customer_phone_input",
-        help="Dùng cùng số điện thoại ở các lần mua để tích lũy điểm và nhận gợi ý cá nhân hóa.",
+    st.subheader("Thông tin khách hàng")
+    st.markdown(
+        '<div class="tea-section-note">Đăng ký số điện thoại để theo dõi điểm thưởng và nhận gợi ý theo khẩu vị ở những lần mua sau.</div>',
+        unsafe_allow_html=True,
     )
+    customer_col, phone_col = st.columns([1, 1])
+    with customer_col:
+        customer = st.text_input("Tên khách hàng", key="customer_name").strip()
+    with phone_col:
+        phone_input = st.text_input(
+            "Số điện thoại thành viên (không bắt buộc)",
+            key="customer_phone_input",
+            help="Dùng cùng số điện thoại ở các lần mua để tích lũy điểm và nhận gợi ý cá nhân hóa.",
+        )
     normalized_phone = normalize_phone(phone_input)
     if phone_input.strip() and not normalized_phone:
         st.warning("Số điện thoại hợp lệ nên có từ 9 đến 15 chữ số. Bạn có thể xóa trường này để đặt hàng không đăng ký thành viên.")
@@ -314,7 +402,11 @@ if page == "Đặt món":
     customer_orders = find_customer_orders(customer, normalized_phone, orders)
     if customer_orders:
         profile = make_smart_profile(customer_orders)
-        st.subheader("✨ Gợi ý thông minh dành riêng cho bạn")
+        st.subheader("Gợi ý dành riêng cho bạn")
+        st.markdown(
+            '<div class="tea-section-note">Dựa trên lịch sử mua hàng, chúng mình đã ghi nhớ khẩu vị quen thuộc của bạn.</div>',
+            unsafe_allow_html=True,
+        )
         st.caption(
             f"Dựa trên {len(customer_orders)} đơn hàng của bạn: size thường chọn **{profile['preferred_size']}**, "
             f"đường khoảng **{profile['sugar']}%**, đá khoảng **{profile['ice']}%**."
@@ -326,8 +418,11 @@ if page == "Đặt món":
             cols = st.columns(len(suggestions))
             for idx, name in enumerate(suggestions):
                 with cols[idx]:
+                    image_url = DRINKS[name].get("image", "")
+                    if image_url:
+                        st.image(image_url, use_container_width=True)
                     st.markdown(f"**{name}**")
-                    st.caption(f"Bạn đã đặt {profile['drink_counts'][name]} ly")
+                    st.caption(f"Bạn đã chọn {profile['drink_counts'][name]} ly trước đây")
                     if st.button("Đặt theo khẩu vị của tôi", key=f"smart_recommend_{idx}_{name}"):
                         prices_map = DRINKS[name].get("prices", {})
                         size_choice = profile["preferred_size"] if profile["preferred_size"] in prices_map else next(iter(prices_map), "M")
@@ -347,11 +442,19 @@ if page == "Đặt món":
     else:
         best_sellers = popular_drinks(orders, DRINKS)
         if best_sellers:
-            st.subheader("⭐ Gợi ý từ những món được đặt nhiều")
+            st.subheader("Món được yêu thích")
+            st.markdown(
+                '<div class="tea-section-note">Một vài lựa chọn được khách hàng đặt nhiều nhất.</div>',
+                unsafe_allow_html=True,
+            )
             st.caption("Khách hàng mới có thể bắt đầu với các món được đặt nhiều trong lịch sử đơn hàng.")
             suggestions = best_sellers[:3]
         else:
-            st.subheader("🧋 Khám phá menu")
+            st.subheader("Khám phá menu")
+            st.markdown(
+                '<div class="tea-section-note">Bắt đầu với những thức uống dễ yêu thích trong menu hôm nay.</div>',
+                unsafe_allow_html=True,
+            )
             st.caption("Chưa có đủ lịch sử để cá nhân hóa. Đây là một vài lựa chọn để bạn bắt đầu.")
             suggestions = sorted(
                 DRINKS,
@@ -361,6 +464,8 @@ if page == "Đặt món":
             cols = st.columns(len(suggestions))
             for idx, name in enumerate(suggestions):
                 with cols[idx]:
+                    if name in DRINKS and DRINKS[name].get("image"):
+                        st.image(DRINKS[name]["image"], use_container_width=True)
                     st.markdown(f"**{name}**")
                     if name in DRINKS:
                         prices_map = DRINKS[name].get("prices", {})
@@ -384,23 +489,56 @@ if page == "Đặt món":
         points_balance = loyalty_balance(normalized_phone, orders)
         st.info(f"🎁 Điểm thành viên hiện có: **{points_balance:,} điểm** · 100 điểm đổi 10.000 ₫ khi thanh toán.")
 
+    st.divider()
+    st.subheader("Thực đơn hôm nay")
+    st.markdown(
+        '<div class="tea-section-note">Xem nhanh hình ảnh và mức giá. Chọn một món để đưa thẳng vào khu vực tùy chỉnh bên dưới.</div>',
+        unsafe_allow_html=True,
+    )
+    if DRINKS:
+        menu_cols = st.columns(3)
+        for menu_index, (menu_name, menu_info) in enumerate(DRINKS.items()):
+            with menu_cols[menu_index % 3]:
+                with st.container(border=True):
+                    if menu_info.get("image"):
+                        st.image(menu_info["image"], use_container_width=True)
+                    st.markdown(f"**{menu_name}**")
+                    menu_prices = menu_info.get("prices", {})
+                    if menu_prices:
+                        lowest_price = min(int(value) for value in menu_prices.values())
+                        size_prices = " · ".join(
+                            f"{size_code}: {vnd(price)}"
+                            for size_code, price in menu_prices.items()
+                        )
+                        st.markdown(f'<div class="tea-price">Từ {vnd(lowest_price)}</div>', unsafe_allow_html=True)
+                        st.caption(size_prices)
+                    if st.button("Chọn món này", key=f"menu_pick_{menu_index}_{menu_name}", use_container_width=True):
+                        st.session_state["order_drink"] = menu_name
+                        st.rerun()
+
     left, right = st.columns([1, 1])
     with left:
-        st.subheader("Tạo món")
+        st.subheader("Tùy chỉnh ly của bạn")
+        st.markdown(
+            '<div class="tea-section-note">Chọn size, topping, độ ngọt và lượng đá theo đúng sở thích.</div>',
+            unsafe_allow_html=True,
+        )
         if not DRINKS:
             st.warning("Menu hiện chưa có thức uống.")
         else:
+            if st.session_state.get("order_drink") not in DRINKS:
+                st.session_state["order_drink"] = next(iter(DRINKS))
             with st.form("order_item_form"):
-                drink = st.selectbox("Loại nước:", list(DRINKS))
-                size = st.radio("Size:", ["S", "M", "L"], horizontal=True)
+                drink = st.selectbox("Thức uống", list(DRINKS), key="order_drink")
+                size = st.radio("Chọn size", ["S", "M", "L"], horizontal=True)
                 topping_choices = st.multiselect(
-                    "Topping (có thể chọn nhiều):",
+                    "Topping thêm (có thể chọn nhiều)",
                     list(TOPPINGS),
                     format_func=lambda item: f"{item} (+{vnd(TOPPINGS[item])})",
                 )
-                sugar = st.select_slider("Lượng đường:", options=SUGAR_LEVELS, value=50, format_func=lambda x: f"{x}%")
-                ice = st.select_slider("Lượng đá:", options=ICE_LEVELS, value=50, format_func=lambda x: f"{x}%")
-                quantity = st.number_input("Số lượng:", min_value=1, max_value=99, value=1, step=1)
+                sugar = st.select_slider("Độ ngọt", options=SUGAR_LEVELS, value=50, format_func=lambda x: f"{x}%")
+                ice = st.select_slider("Lượng đá", options=ICE_LEVELS, value=50, format_func=lambda x: f"{x}%")
+                quantity = st.number_input("Số lượng ly", min_value=1, max_value=99, value=1, step=1)
                 submitted = st.form_submit_button("➕ Thêm vào hóa đơn", type="primary", use_container_width=True)
             if submitted:
                 prices_map = DRINKS[drink].get("prices", {})
@@ -421,7 +559,11 @@ if page == "Đặt món":
                     st.rerun()
 
     with right:
-        st.subheader("🧾 Hóa đơn hiện tại")
+        st.subheader("Giỏ hàng của bạn")
+        st.markdown(
+            '<div class="tea-section-note">Kiểm tra món đã chọn trước khi thanh toán.</div>',
+            unsafe_allow_html=True,
+        )
         if not st.session_state.cart:
             st.info("Chưa có món nào. Hãy chọn món và nhấn ‘Thêm vào hóa đơn’.")
         else:
@@ -452,6 +594,11 @@ if page == "Đặt món":
 
     if st.session_state.cart:
         st.divider()
+        st.subheader("Thanh toán")
+        st.markdown(
+            '<div class="tea-section-note">Dùng điểm thưởng nếu bạn muốn giảm giá cho đơn hàng này.</div>',
+            unsafe_allow_html=True,
+        )
         subtotal = sum(item["line_total"] for item in st.session_state.cart)
         available_points = loyalty_balance(normalized_phone, orders) if normalized_phone else 0
         redeem_points = 0
@@ -539,7 +686,11 @@ if page == "Đặt món":
         )
 
 elif page == "Lịch sử đơn hàng":
-    st.header("📜 Lịch sử đơn hàng")
+    st.header("Đơn hàng của bạn")
+    st.markdown(
+        '<div class="tea-section-note">Xem lại các đơn vừa đặt trong phiên hiện tại và đặt lại món yêu thích chỉ với một thao tác.</div>',
+        unsafe_allow_html=True,
+    )
     visible_orders = [o for o in orders if o.get("order_id") in st.session_state.customer_order_ids]
     if not visible_orders:
         st.info("Lịch sử trong phiên này đang trống. Các đơn bạn vừa đặt sẽ xuất hiện tại đây.")
@@ -573,8 +724,12 @@ elif page == "Lịch sử đơn hàng":
                     st.rerun()
 
 elif page == "Trợ lý AI":
-    st.header("🤖 Trợ lý tư vấn Trà Sữa Milktea")
-    st.caption(f"Mô hình: `{GEMINI_MODEL}` · Hỗ trợ gợi ý món, mức đường/đá, topping và điểm thưởng.")
+    st.header("Trợ lý chọn món Milktea")
+    st.markdown(
+        '<div class="tea-section-note">Hỏi về menu, chọn thức uống theo khẩu vị, topping, độ ngọt hoặc cách sử dụng điểm thành viên.</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(f"Đang sử dụng {GEMINI_MODEL}. Trợ lý chỉ gợi ý dựa trên menu và chính sách hiện tại của quán.")
 
     col_act1, col_act2 = st.columns([1, 4])
     if col_act1.button("Xóa đoạn chat"):
@@ -604,7 +759,11 @@ elif page == "Trợ lý AI":
             st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
 elif page == "Admin":
-    st.header("🔐 Khu vực quản trị")
+    st.header("Khu vực quản trị")
+    st.markdown(
+        '<div class="tea-section-note">Quản lý menu, cập nhật giá bán và theo dõi hiệu quả kinh doanh trong ngày.</div>',
+        unsafe_allow_html=True,
+    )
     configured_password = get_secret("ADMIN_PASSWORD")
     if not configured_password:
         st.warning("Chưa cấu hình mật khẩu Admin. Hãy thêm ADMIN_PASSWORD vào Streamlit Secrets hoặc biến môi trường.")
@@ -621,8 +780,13 @@ elif page == "Admin":
         if st.button("Đăng xuất Admin"):
             st.session_state.admin_authenticated = False
             st.rerun()
-        tab_menu, tab_report, tab_orders = st.tabs(["Quản lý menu", "Báo cáo doanh thu ngày", "Tất cả đơn hàng"])
+        tab_menu, tab_report, tab_orders = st.tabs(["Menu & giá bán", "Báo cáo ngày", "Đơn hàng"])
         with tab_menu:
+            st.subheader("Danh mục thức uống")
+            st.markdown(
+                '<div class="tea-section-note">Thêm món mới hoặc cập nhật tên, hình ảnh và giá theo từng size.</div>',
+                unsafe_allow_html=True,
+            )
             st.subheader("Thêm thức uống")
             with st.form("add_drink_form"):
                 new_name = st.text_input("Tên thức uống mới")
@@ -673,7 +837,11 @@ elif page == "Admin":
                     write_json(MENU_FILE, {"drinks": DRINKS, "toppings": TOPPINGS})
                     st.rerun()
             st.divider()
-            st.subheader("Quản lý giá topping")
+            st.subheader("Giá và danh mục topping")
+            st.markdown(
+                '<div class="tea-section-note">Duy trì giá topping chính xác để tổng tiền hóa đơn được tính tự động.</div>',
+                unsafe_allow_html=True,
+            )
             for topping, price in list(TOPPINGS.items()):
                 st.write(f"{topping}: {vnd(price)}")
             with st.form("add_topping_form"):
@@ -704,7 +872,11 @@ elif page == "Admin":
                     st.rerun()
 
         with tab_report:
-            st.subheader("Báo cáo doanh thu theo ngày")
+            st.subheader("Hiệu quả kinh doanh trong ngày")
+            st.markdown(
+                '<div class="tea-section-note">Theo dõi doanh thu, số đơn, khách thành viên và điểm thưởng đã phát hành.</div>',
+                unsafe_allow_html=True,
+            )
             report_date = st.date_input("Chọn ngày", value=date.today())
             day_orders = [o for o in orders if o.get("date") == report_date.isoformat()]
             revenue = sum(int(o.get("total", 0)) for o in day_orders)
@@ -752,7 +924,11 @@ elif page == "Admin":
             else:
                 st.info("Không có đơn hàng trong ngày đã chọn.")
         with tab_orders:
-            st.subheader("Toàn bộ đơn hàng")
+            st.subheader("Danh sách toàn bộ đơn hàng")
+            st.markdown(
+                '<div class="tea-section-note">Tra cứu nhanh giao dịch, khách hàng, số lượng món và điểm thành viên.</div>',
+                unsafe_allow_html=True,
+            )
             if orders:
                 st.dataframe(
                     [
