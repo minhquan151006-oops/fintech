@@ -7,9 +7,112 @@ from google.genai import types
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Quản lý tài chính cá nhân", page_icon="🎓", layout="wide")
-st.title("🎓 Quản lý tài chính cá nhân")
-st.caption("Theo dõi thu chi, kiểm soát hạn mức, dự báo dòng tiền và xây dựng kế hoạch tiết kiệm.")
+st.set_page_config(
+    page_title="Quản lý tài chính cá nhân",
+    page_icon="💰",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# A calm, finance-first visual system. All styling is presentation-only.
+st.markdown(
+    """
+    <style>
+    :root {
+        --finance-ink: #18352b;
+        --finance-muted: #6d8177;
+        --finance-green: #247451;
+        --finance-green-dark: #18583c;
+        --finance-green-soft: #e8f3ec;
+        --finance-line: #e1eae4;
+        --finance-canvas: #f4f7f5;
+    }
+    html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .stApp, [data-testid="stAppViewContainer"] { background: var(--finance-canvas); color: var(--finance-ink); }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container { max-width: 1480px; padding-top: 2rem; padding-bottom: 3rem; }
+    [data-testid="stSidebar"] { background: #edf4ef; border-right: 1px solid #dce8df; }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3 { color: var(--finance-ink); }
+    [data-testid="stMetric"] {
+        background: #ffffff; border: 1px solid var(--finance-line); border-radius: 16px;
+        padding: 18px 20px; box-shadow: 0 4px 16px rgba(25, 65, 45, 0.035);
+    }
+    [data-testid="stMetricLabel"] { color: var(--finance-muted); font-weight: 600; }
+    [data-testid="stMetricValue"] { color: var(--finance-ink); font-weight: 750; }
+    [data-testid="stMetricDelta"] { font-size: 0.82rem; }
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px; background: #eaf1ec; padding: 6px; border-radius: 14px; border: 1px solid #e0e9e3;
+    }
+    .stTabs [data-baseweb="tab"] {
+        height: 44px; border-radius: 10px; padding: 0 18px; color: #53695d; font-weight: 650;
+    }
+    .stTabs [aria-selected="true"] { background: #ffffff; color: var(--finance-green-dark); box-shadow: 0 2px 8px rgba(18, 60, 38, 0.08); }
+    div[data-testid="stForm"], div[data-testid="stDataFrame"], div[data-testid="stTable"] {
+        border: 1px solid var(--finance-line); border-radius: 14px; background: #ffffff;
+    }
+    div[data-testid="stForm"] { padding: 18px; }
+    div[data-testid="stDataFrame"] { overflow: hidden; }
+    .stButton > button, [data-testid="stFormSubmitButton"] > button {
+        border-radius: 10px; min-height: 42px; font-weight: 650; transition: all .15s ease;
+    }
+    .stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--finance-green); border-color: var(--finance-green);
+    }
+    .stButton > button:hover, [data-testid="stFormSubmitButton"] > button:hover { border-color: var(--finance-green); color: var(--finance-green-dark); }
+    [data-testid="stProgressBar"] > div > div { background: var(--finance-green); border-radius: 99px; }
+    [data-testid="stAlert"] { border-radius: 12px; }
+    [data-testid="stChatMessage"] { border: 1px solid var(--finance-line); border-radius: 14px; padding: 12px 14px; background: #fff; }
+    .finance-hero {
+        display: flex; justify-content: space-between; align-items: center; gap: 24px;
+        padding: 28px 30px; margin-bottom: 24px; border-radius: 22px;
+        background: linear-gradient(120deg, #173d2d 0%, #247451 72%, #3b8a64 100%);
+        color: #fff; box-shadow: 0 12px 30px rgba(24, 75, 49, .13);
+    }
+    .finance-hero .eyebrow { color: #c6e6d2; font-size: .72rem; letter-spacing: .16em; font-weight: 750; text-transform: uppercase; }
+    .finance-hero h1 { color: #fff; font-size: clamp(1.7rem, 3vw, 2.45rem); line-height: 1.15; margin: 7px 0 8px; font-weight: 780; }
+    .finance-hero p { color: #e0f0e6; margin: 0; font-size: .98rem; }
+    .finance-hero .hero-mark {
+        min-width: 112px; width: 112px; height: 112px; display: grid; place-items: center;
+        border-radius: 28px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.2);
+        font-size: 3.2rem;
+    }
+    .section-note { color: var(--finance-muted); font-size: .9rem; margin-top: -8px; margin-bottom: 14px; }
+    .sidebar-brand {
+        padding: 17px; border-radius: 16px; background: #ffffff; border: 1px solid #dce8df;
+        margin-bottom: 20px;
+    }
+    .sidebar-brand .brand-icon { font-size: 1.65rem; }
+    .sidebar-brand .brand-name { color: var(--finance-ink); font-size: 1.05rem; font-weight: 800; margin-top: 5px; }
+    .sidebar-brand .brand-sub { color: var(--finance-muted); font-size: .78rem; margin-top: 3px; }
+    .budget-tile {
+        background: #fff; border: 1px solid var(--finance-line); border-radius: 13px;
+        padding: 13px 14px; margin-bottom: 10px;
+    }
+    .budget-tile strong { color: var(--finance-ink); }
+    @media (max-width: 700px) {
+        .block-container { padding-top: 1rem; padding-left: 1rem; padding-right: 1rem; }
+        .finance-hero { padding: 22px; }
+        .finance-hero .hero-mark { min-width: 70px; width: 70px; height: 70px; font-size: 2rem; border-radius: 18px; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    """
+    <div class="finance-hero">
+      <div>
+        <div class="eyebrow">PERSONAL FINANCE WORKSPACE</div>
+        <h1>Chủ động tài chính, an tâm mỗi ngày.</h1>
+        <p>Theo dõi dòng tiền, giữ ngân sách trong tầm kiểm soát và tiến gần hơn tới mục tiêu tiết kiệm.</p>
+      </div>
+      <div class="hero-mark">💰</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 CATEGORIES = ["Ăn uống", "Đi lại", "Nhà ở", "Học tập", "Giải trí", "Sức khỏe", "Khác"]
@@ -183,14 +286,35 @@ incomes = normalize_incomes_df(st.session_state.incomes)
 st.session_state.expenses = expenses
 st.session_state.incomes = incomes
 
-# Chọn tháng ở ngoài các tab để cả tổng quan và bảng cân đối luôn dùng cùng một kỳ.
-selected_month = st.date_input(
-    "Tháng báo cáo",
-    value=date.today(),
-    max_value=date.today(),
-    key="report_month",
-    help="Chọn một ngày bất kỳ trong tháng cần xem báo cáo.",
-)
+# Bộ chọn kỳ báo cáo được đưa vào sidebar để luôn dễ tìm và không chiếm không gian nội dung.
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="sidebar-brand">
+          <div class="brand-icon">🌿</div>
+          <div class="brand-name">FinTrack</div>
+          <div class="brand-sub">Không gian quản lý tài chính cá nhân</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("### Kỳ báo cáo")
+    selected_month = st.date_input(
+        "Chọn tháng cần xem",
+        value=date.today(),
+        max_value=date.today(),
+        key="report_month",
+        help="Chọn một ngày bất kỳ trong tháng cần xem báo cáo.",
+    )
+    st.caption("Tất cả biểu đồ, cảnh báo và bảng cân đối đều sử dụng cùng kỳ báo cáo.")
+    st.divider()
+    st.markdown("### Cách sử dụng")
+    st.markdown(
+        "- **Tổng quan:** xem dòng tiền, dự báo và mục tiêu.\n"
+        "- **Giao dịch:** nhập thu/chi, đặt hạn mức và chỉnh sửa sổ giao dịch.\n"
+        "- **Trợ lý AI:** hỏi về ngân sách và kế hoạch tiết kiệm."
+    )
+    st.info("Dữ liệu hiện được lưu trong phiên Streamlit đang mở.")
 month_start = date(selected_month.year, selected_month.month, 1)
 days_in_month = calendar.monthrange(selected_month.year, selected_month.month)[1]
 month_end = date(selected_month.year, selected_month.month, days_in_month)
@@ -214,12 +338,16 @@ total_spending = float(spent_by_category.sum())
 total_income = float(income_by_source.sum())
 
 tab_overview, tab_transactions, tab_ai = st.tabs(
-    ["📊 Tổng quan", "🧾 Giao dịch & Hạn mức", "🤖 Trợ lý AI"]
+    ["📈  Tổng quan", "↔️  Giao dịch & Hạn mức", "✨  Trợ lý AI"]
 )
 
 # Khai báo thiết lập và xử lý giao dịch trước để dữ liệu sẵn sàng cho các tab báo cáo.
 with tab_transactions:
-    st.subheader("⚙️ Thu nhập kế hoạch và hạn mức tháng")
+    st.subheader("Thiết lập ngân sách")
+    st.markdown(
+        '<div class="section-note">Đặt thu nhập dự kiến và phân bổ giới hạn chi tiêu trước khi theo dõi kết quả trong tháng.</div>',
+        unsafe_allow_html=True,
+    )
     settings_col1, settings_col2 = st.columns([1, 2])
     with settings_col1:
         monthly_income = st.number_input(
@@ -244,7 +372,11 @@ with tab_transactions:
                 )
 
     st.divider()
-    st.subheader("➕ Ghi nhận giao dịch")
+    st.subheader("Ghi nhận giao dịch")
+    st.markdown(
+        '<div class="section-note">Thêm khoản thu hoặc chi ngay khi phát sinh để báo cáo luôn phản ánh sát thực tế.</div>',
+        unsafe_allow_html=True,
+    )
     income_col, expense_col = st.columns(2)
     with income_col:
         st.markdown("**🟢 Thêm khoản thu**")
@@ -342,7 +474,11 @@ with tab_transactions:
     total_spending = float(spent_by_category.sum())
 
     st.divider()
-    st.subheader(f"⚖️ Bảng cân đối chi tiêu tháng {month_label(selected_month)}")
+    st.subheader(f"Bảng cân đối chi tiêu · {month_label(selected_month)}")
+    st.markdown(
+        '<div class="section-note">Chỉnh sửa trực tiếp trong bảng; các thay đổi sẽ được dùng cho tổng quan và cảnh báo.</div>',
+        unsafe_allow_html=True,
+    )
     budget_rows = []
     over_budget_categories = []
     for category in CATEGORIES:
@@ -444,6 +580,11 @@ with tab_transactions:
 
 
 with tab_overview:
+    st.subheader(f"Tổng quan tài chính · {month_label(selected_month)}")
+    st.markdown(
+        '<div class="section-note">Một bức tranh nhanh về thu nhập, chi tiêu và khả năng duy trì ngân sách trong tháng.</div>',
+        unsafe_allow_html=True,
+    )
     # Lấy số liệu sau khi tab giao dịch đã khai báo thu nhập kế hoạch và hạn mức.
     expenses = normalize_expenses_df(st.session_state.expenses)
     incomes = normalize_incomes_df(st.session_state.incomes)
@@ -469,19 +610,31 @@ with tab_overview:
     actual_balance = total_income - total_spending
     projected_surplus = max(projected_cash_flow, 0.0)
 
-    st.subheader(f"📌 Tình hình tài chính tháng {month_label(selected_month)}")
-    metric1, metric2, metric3 = st.columns(3)
-    metric1.metric("🟢 Tổng thu đã ghi nhận", money(total_income), help="Tổng các khoản thu bạn đã nhập trong tháng.")
-    metric2.metric("🔴 Tổng chi đã ghi nhận", money(total_spending), help="Tổng các khoản chi bạn đã nhập trong tháng.")
+    total_budget = float(sum(caps.values()))
+    budget_usage = (total_spending / total_budget * 100) if total_budget > 0 else 0.0
+    metric1, metric2, metric3, metric4 = st.columns(4)
+    metric1.metric("Tổng thu thực tế", money(total_income), help="Tổng các khoản thu bạn đã nhập trong tháng.")
+    metric2.metric("Tổng chi thực tế", money(total_spending), help="Tổng các khoản chi bạn đã nhập trong tháng.")
     metric3.metric(
-        "⚖️ Số dư thu - chi thực tế",
+        "Số dư thu - chi",
         money(actual_balance),
         delta="Thặng dư" if actual_balance >= 0 else "Thâm hụt",
         delta_color="normal" if actual_balance >= 0 else "inverse",
         help="Tổng thu thực tế đã ghi nhận trừ tổng chi thực tế đã ghi nhận.",
     )
+    metric4.metric(
+        "Đã sử dụng ngân sách",
+        f"{budget_usage:.1f}%",
+        delta=f"{money(max(total_budget - total_spending, 0))} còn lại",
+        delta_color="normal" if total_spending <= total_budget else "inverse",
+        help="Tỷ lệ tổng chi đã ghi nhận so với tổng hạn mức của các danh mục.",
+    )
 
-    st.subheader("📊 Biểu đồ thu nhập và chi tiêu")
+    st.subheader("Dòng tiền trong tháng")
+    st.markdown(
+        '<div class="section-note">Phân tích nguồn thu, cơ cấu chi tiêu và nhịp độ sử dụng ngân sách.</div>',
+        unsafe_allow_html=True,
+    )
     chart_income, chart_expense = st.columns(2)
     with chart_income:
         st.markdown("**Cơ cấu tổng thu theo nguồn**")
@@ -517,7 +670,34 @@ with tab_overview:
         })
         st.bar_chart(budget_comparison, use_container_width=True)
 
-    st.subheader("🔮 Dự báo dòng tiền cuối tháng")
+    # Thẻ trạng thái hạn mức giúp người dùng nhận diện danh mục cần chú ý mà không phải đọc bảng số liệu dài.
+    st.subheader("Sức khỏe ngân sách theo danh mục")
+    budget_tiles = st.columns(4)
+    for index, category in enumerate(CATEGORIES):
+        spent = float(spent_by_category.get(category, 0.0))
+        limit = float(caps.get(category, 0.0))
+        usage = (spent / limit * 100) if limit > 0 else (100.0 if spent > 0 else 0.0)
+        remaining = limit - spent
+        if spent > limit:
+            status_label = "Vượt hạn mức"
+        elif limit > 0 and usage >= 80:
+            status_label = "Sắp chạm hạn mức"
+        elif limit == 0:
+            status_label = "Chưa đặt hạn mức"
+        else:
+            status_label = "Trong hạn mức"
+        with budget_tiles[index % 4]:
+            with st.container(border=True):
+                st.markdown(f"**{category}**")
+                st.progress(min(max(usage, 0.0), 100.0) / 100.0)
+                st.caption(f"{money(spent)} / {money(limit)}")
+                st.caption(f"{status_label} · {'Còn ' + money(max(remaining, 0.0)) if limit > spent else 'Vượt ' + money(abs(remaining)) if spent > limit else 'Chưa phát sinh chi'}")
+
+    st.subheader("Dự báo dòng tiền cuối tháng")
+    st.markdown(
+        '<div class="section-note">Ước tính dựa trên tốc độ chi tiêu bình quân; đây là dự báo lập kế hoạch, không phải số dư ngân hàng.</div>',
+        unsafe_allow_html=True,
+    )
     forecast_left, forecast_right = st.columns([1, 2])
     with forecast_left:
         st.metric("Thu nhập kế hoạch", money(monthly_income))
@@ -539,7 +719,11 @@ with tab_overview:
         "Thu nhập kế hoạch là số bạn thiết lập, không đồng nghĩa với khoản thu đã ghi nhận hoặc số dư ngân hàng."
     )
 
-    st.subheader("💡 Gợi ý ngân sách thông minh")
+    st.subheader("Gợi ý ngân sách thông minh")
+    st.markdown(
+        '<div class="section-note">Các nhắc nhở được tạo tự động từ hạn mức, tốc độ chi tiêu và dòng tiền dự kiến.</div>',
+        unsafe_allow_html=True,
+    )
     budget_messages = []
     for category in CATEGORIES:
         actual = float(spent_by_category[category])
@@ -600,7 +784,11 @@ with tab_overview:
                 f"{money(spent - limit)}."
             )
 
-    st.subheader("🌱 Kế hoạch tiết kiệm và quỹ khẩn cấp")
+    st.subheader("Mục tiêu tiết kiệm và quỹ khẩn cấp")
+    st.markdown(
+        '<div class="section-note">Ước tính mức tiết kiệm định kỳ và ưu tiên quỹ dự phòng trước khi cân nhắc mục tiêu dài hạn.</div>',
+        unsafe_allow_html=True,
+    )
     goal_col1, goal_col2, goal_col3 = st.columns(3)
     with goal_col1:
         saving_goal = st.number_input("Mục tiêu tiết kiệm (VND)", min_value=0, value=12_000_000, step=500_000, key="saving_goal")
@@ -681,8 +869,12 @@ with tab_overview:
 
 
 with tab_ai:
-    st.header("🤖 Trợ lý tư vấn tài chính cá nhân")
-    st.caption(f"Mô hình: {GEMINI_MODEL} · Phân tích dựa trên thu nhập kế hoạch, các khoản thu/chi và hạn mức hiện tại.")
+    st.header("Trợ lý tài chính cá nhân")
+    st.markdown(
+        '<div class="section-note">Đặt câu hỏi về ngân sách, thói quen chi tiêu, dự báo dòng tiền hoặc cách tiến tới mục tiêu tiết kiệm.</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(f"Đang sử dụng {GEMINI_MODEL}. Phản hồi dựa trên thu nhập kế hoạch, giao dịch và hạn mức trong kỳ báo cáo.")
 
     expenses = normalize_expenses_df(st.session_state.expenses)
     incomes = normalize_incomes_df(st.session_state.incomes)
@@ -741,6 +933,6 @@ with tab_ai:
 
 
 st.caption(
-    "Lưu ý: Ứng dụng hỗ trợ lập kế hoạch và giáo dục tài chính cá nhân, không thay thế tư vấn chuyên nghiệp. "
+    "FinTrack · Công cụ hỗ trợ lập kế hoạch và giáo dục tài chính cá nhân, không thay thế tư vấn chuyên nghiệp. "
     "Dữ liệu hiện được lưu trong session của Streamlit; để lưu lâu dài qua các phiên đăng nhập, cần bổ sung cơ sở dữ liệu."
 )
