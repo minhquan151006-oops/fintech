@@ -116,14 +116,15 @@ ICE_LEVELS = [0, 25, 50, 75, 100]
 
 
 def get_secret(name: str) -> str:
-    """Lấy giá trị từ Streamlit Secrets hoặc biến môi trường."""
+    """Lấy giá trị đã loại bỏ khoảng trắng từ Streamlit Secrets hoặc môi trường."""
     try:
         val = st.secrets.get(name, "")
     except Exception:
         val = ""
-    if val:
-        return str(val)
-    return os.getenv(name, "")
+    if val not in (None, ""):
+        return str(val).strip()
+    env_val = os.getenv(name, "")
+    return str(env_val).strip() if env_val else ""
 
 
 def _validate_backend_supabase_key(api_key: str) -> None:
