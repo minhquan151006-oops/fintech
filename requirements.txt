@@ -1,3 +1,4 @@
 streamlit>=1.38.0
 pandas>=2.0.0
 google-genai>=2.9.0
+supabase==2.34.3
