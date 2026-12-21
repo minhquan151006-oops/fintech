@@ -217,13 +217,39 @@ def _load_comtam_menu_from_supabase(client):
 
 
 def _save_comtam_menu_to_supabase(client, menu_items):
+    """Sync the menu while always supplying valid database timestamps.
+
+    Bulk upserts can turn omitted keys into explicit NULL values when rows in
+    the same payload have different shapes. PostgreSQL defaults do not apply
+    to explicit NULLs, so normalize every row before sending it.
+    """
     existing_rows = _fetch_supabase_rows(client, "comtam_menu")
+    existing_by_id = {row["id"]: row for row in existing_rows}
     desired_ids = {item["id"] for item in menu_items}
+
     for row in existing_rows:
         if row["id"] not in desired_ids:
             client.table("comtam_menu").delete().eq("id", row["id"]).execute()
+
     if menu_items:
-        client.table("comtam_menu").upsert(menu_items, on_conflict="id").execute()
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        rows_to_upsert = []
+        for item in menu_items:
+            previous = existing_by_id.get(item["id"], {})
+            rows_to_upsert.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "category": item["category"],
+                    "price": int(item["price"]),
+                    "image_query": item.get("image_query", ""),
+                    # Keep the original creation time; create one for new menu items.
+                    "created_at": item.get("created_at") or previous.get("created_at") or now,
+                    # Every menu save records a fresh update time.
+                    "updated_at": now,
+                }
+            )
+        client.table("comtam_menu").upsert(rows_to_upsert, on_conflict="id").execute()
 
 
 def save_order_record(order, order_records):
