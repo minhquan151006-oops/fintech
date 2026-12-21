@@ -313,6 +313,35 @@ def load_menu() -> dict:
     return data
 
 
+def show_menu_image(image_source) -> bool:
+    """Render a menu image safely; stale local paths must not crash the app."""
+    if image_source is None:
+        return False
+
+    image_value = str(image_source).strip()
+    if not image_value:
+        return False
+
+    try:
+        if image_value.lower().startswith(("http://", "https://")):
+            st.image(image_value, use_container_width=True)
+            return True
+
+        # Streamlit Cloud does not share arbitrary files from an admin's device.
+        # Only pass local paths to st.image after confirming they exist.
+        image_path = Path(image_value).expanduser()
+        if not image_path.is_file():
+            st.caption("Ảnh chưa khả dụng. Hãy cập nhật URL ảnh trong Admin.")
+            return False
+
+        st.image(str(image_path), use_container_width=True)
+        return True
+    except Exception:
+        # Invalid or temporarily unreachable images should never take down the menu.
+        st.caption("Không thể tải ảnh này. Hãy kiểm tra URL hoặc cập nhật ảnh trong Admin.")
+        return False
+
+
 def vnd(amount) -> str:
     return f"{int(amount):,}".replace(",", ".") + " ₫"
 
@@ -547,7 +576,7 @@ with st.sidebar:
         preview_drink = st.selectbox("Xem hình món:", list(DRINKS), key="preview_drink")
         image_url = DRINKS[preview_drink].get("image", "")
         if image_url:
-            st.image(image_url, use_container_width=True)
+            show_menu_image(image_url)
     st.caption("Ảnh menu có thể được cập nhật trong khu vực Admin.")
     st.divider()
     st.caption("🎁 Tích 1 điểm / 10.000 ₫ · 100 điểm đổi 10.000 ₫")
@@ -592,7 +621,7 @@ if page == "Đặt món":
                 with cols[idx]:
                     image_url = DRINKS[name].get("image", "")
                     if image_url:
-                        st.image(image_url, use_container_width=True)
+                        show_menu_image(image_url)
                     st.markdown(f"**{name}**")
                     st.caption(f"Bạn đã chọn {profile['drink_counts'][name]} ly trước đây")
                     if st.button("Đặt theo khẩu vị của tôi", key=f"smart_recommend_{idx}_{name}"):
@@ -637,7 +666,7 @@ if page == "Đặt món":
             for idx, name in enumerate(suggestions):
                 with cols[idx]:
                     if name in DRINKS and DRINKS[name].get("image"):
-                        st.image(DRINKS[name]["image"], use_container_width=True)
+                        show_menu_image(DRINKS[name]["image"])
                     st.markdown(f"**{name}**")
                     if name in DRINKS:
                         prices_map = DRINKS[name].get("prices", {})
@@ -673,7 +702,7 @@ if page == "Đặt món":
             with menu_cols[menu_index % 3]:
                 with st.container(border=True):
                     if menu_info.get("image"):
-                        st.image(menu_info["image"], use_container_width=True)
+                        show_menu_image(menu_info["image"])
                     st.markdown(f"**{menu_name}**")
                     menu_prices = menu_info.get("prices", {})
                     if menu_prices:
