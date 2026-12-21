@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import re
 from uuid import uuid4
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 from google import genai
 from google.genai import types
@@ -340,6 +343,164 @@ def show_menu_image(image_source) -> bool:
         # Invalid or temporarily unreachable images should never take down the menu.
         st.caption("Không thể tải ảnh này. Hãy kiểm tra URL hoặc cập nhật ảnh trong Admin.")
         return False
+
+
+def extract_google_image_query(google_url: str):
+    """Return (query, direct_image_url) from a Google Images URL."""
+    parsed = urlparse(str(google_url or "").strip())
+    host_parts = (parsed.hostname or "").lower().split(".")
+    if parsed.scheme not in ("http", "https") or "google" not in host_parts:
+        raise ValueError("Dán một liên kết Google Images hợp lệ (google.com hoặc tên miền Google theo quốc gia).")
+
+    params = parse_qs(parsed.query)
+    direct_values = params.get("imgurl") or params.get("mediaurl")
+    if direct_values:
+        direct_url = direct_values[0].strip()
+        if urlparse(direct_url).scheme in ("http", "https"):
+            return "", direct_url
+
+    query_values = params.get("q") or params.get("query")
+    query = query_values[0].strip() if query_values else ""
+    if not query:
+        raise ValueError("Không tìm thấy từ khóa trong liên kết. Hãy sao chép URL trang kết quả Google Images.")
+    return query, ""
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def search_google_images_with_serpapi(query: str, api_key: str, limit: int = 8) -> list:
+    """Search Google Images via SerpApi and return displayable source records."""
+    params = urlencode({
+        "engine": "google_images",
+        "q": query,
+        "api_key": api_key,
+        "safe": "active",
+        "hl": "vi",
+        "gl": "vn",
+        "ijn": "0",
+    })
+    request = Request(
+        "https://serpapi.com/search.json?" + params,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; MilkteaMenuImagePicker/1.0)"},
+    )
+    try:
+        with urlopen(request, timeout=25) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code in (401, 403):
+            raise RuntimeError("SerpApi từ chối API key. Hãy kiểm tra SERPAPI_API_KEY trong Streamlit Secrets.")
+        raise RuntimeError(f"Không thể tìm ảnh lúc này (HTTP {exc.code}).")
+    except URLError:
+        raise RuntimeError("Không thể kết nối dịch vụ tìm ảnh. Hãy thử lại sau.")
+    except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+        raise RuntimeError("Dịch vụ tìm ảnh phản hồi không hợp lệ hoặc quá thời gian.")
+
+    if payload.get("error"):
+        raise RuntimeError("SerpApi báo lỗi: " + str(payload["error"])[:240])
+
+    results = []
+    seen = set()
+    for item in payload.get("images_results", []) or []:
+        original = str(item.get("original") or "").strip()
+        thumbnail = str(item.get("thumbnail") or original).strip()
+        source_page = str(item.get("link") or "").strip()
+        if not original or urlparse(original).scheme not in ("http", "https") or original in seen:
+            continue
+        if source_page and urlparse(source_page).scheme not in ("http", "https"):
+            source_page = ""
+        seen.add(original)
+        results.append({
+            "title": str(item.get("title") or "Ảnh từ Google Images"),
+            "source": str(item.get("source") or ""),
+            "original": original,
+            "thumbnail": thumbnail if urlparse(thumbnail).scheme in ("http", "https") else original,
+            "source_page": source_page,
+        })
+        if len(results) >= max(1, min(int(limit), 12)):
+            break
+    return results
+
+
+def render_google_image_picker(prefix: str, image_widget_key: str) -> None:
+    """Let admins turn a Google Images results link into a selectable image URL."""
+    with st.expander("🔎 Tìm và chọn ảnh từ Google Images", expanded=False):
+        google_link = st.text_input(
+            "Dán liên kết trang kết quả Google Images",
+            key=f"{prefix}_google_link",
+            placeholder="https://www.google.com/search?tbm=isch&q=...",
+            help="Sao chép URL từ trang Google Images. Ứng dụng sẽ lấy từ khóa và tìm ảnh phù hợp.",
+        )
+        if st.button("Tìm ảnh", key=f"{prefix}_search_button"):
+            try:
+                query, direct_image = extract_google_image_query(google_link)
+                if direct_image:
+                    st.session_state[f"{prefix}_results"] = [{
+                        "title": "Ảnh được chọn từ liên kết Google",
+                        "source": "Google Images",
+                        "original": direct_image,
+                        "thumbnail": direct_image,
+                        "source_page": google_link.strip(),
+                    }]
+                    st.session_state[f"{prefix}_search_note"] = "Đã nhận diện liên kết ảnh trực tiếp."
+                else:
+                    api_key = get_secret("SERPAPI_API_KEY") or get_secret("SERPAPI_KEY")
+                    if not api_key:
+                        st.session_state[f"{prefix}_results"] = []
+                        st.session_state[f"{prefix}_search_error"] = (
+                            "Cần cấu hình SERPAPI_API_KEY trong Streamlit Secrets để tìm nhiều ảnh "
+                            "từ trang kết quả Google. Liên kết ảnh trực tiếp có chứa imgurl vẫn dùng được mà không cần key."
+                        )
+                    else:
+                        with st.spinner("Đang tìm ảnh trên Google Images..."):
+                            found = search_google_images_with_serpapi(query, api_key)
+                        st.session_state[f"{prefix}_results"] = found
+                        st.session_state[f"{prefix}_search_query"] = query
+                        st.session_state.pop(f"{prefix}_search_error", None)
+                        st.session_state[f"{prefix}_search_note"] = (
+                            f"Tìm thấy {len(found)} ảnh cho từ khóa: {query}"
+                            if found else f"Không tìm thấy ảnh phù hợp cho: {query}"
+                        )
+            except ValueError as exc:
+                st.session_state[f"{prefix}_results"] = []
+                st.session_state[f"{prefix}_search_error"] = str(exc)
+            except RuntimeError as exc:
+                st.session_state[f"{prefix}_results"] = []
+                st.session_state[f"{prefix}_search_error"] = str(exc)
+
+        error_message = st.session_state.get(f"{prefix}_search_error")
+        if error_message:
+            st.warning(error_message)
+        search_note = st.session_state.get(f"{prefix}_search_note")
+        if search_note:
+            st.caption(search_note)
+
+        results = st.session_state.get(f"{prefix}_results", [])
+        if results:
+            def option_label(index):
+                item = results[index]
+                title = item.get("title") or "Ảnh"
+                source = item.get("source") or "Không rõ nguồn"
+                return f"{index + 1}. {title[:75]} · {source}"
+
+            selected_index = st.selectbox(
+                "Chọn ảnh muốn sử dụng",
+                options=list(range(len(results))),
+                format_func=option_label,
+                key=f"{prefix}_selected_index",
+            )
+            selected = results[selected_index]
+            preview_col, details_col = st.columns([1, 2])
+            with preview_col:
+                show_menu_image(selected.get("thumbnail") or selected["original"])
+            with details_col:
+                st.write(f"**{selected.get('title') or 'Ảnh đã chọn'}**")
+                if selected.get("source"):
+                    st.caption("Nguồn: " + selected["source"])
+                if selected.get("source_page"):
+                    st.markdown(f"[Mở trang chứa ảnh]({selected['source_page']})")
+                st.caption("Ứng dụng lưu URL ảnh gốc; trang nguồn được cung cấp để bạn kiểm tra quyền sử dụng.")
+            if st.button("Dùng ảnh này cho món", key=f"{prefix}_use_image"):
+                st.session_state[image_widget_key] = selected["original"]
+                st.success("Đã đưa URL ảnh vào ô ảnh của món. Hãy tiếp tục lưu món như bình thường.")
 
 
 def vnd(amount) -> str:
@@ -988,12 +1149,16 @@ elif page == "Admin":
                 unsafe_allow_html=True,
             )
             st.subheader("Thêm thức uống")
+            render_google_image_picker("new_drink_image_picker", "new_drink_image_url")
             with st.form("add_drink_form"):
                 new_name = st.text_input("Tên thức uống mới")
                 p_s = st.number_input("Giá size S (₫)", min_value=0, step=1000, value=30000)
                 p_m = st.number_input("Giá size M (₫)", min_value=0, step=1000, value=38000)
                 p_l = st.number_input("Giá size L (₫)", min_value=0, step=1000, value=45000)
-                new_image = st.text_input("URL ảnh (không bắt buộc)")
+                new_image = st.text_input(
+                    "URL ảnh (có thể tự điền bằng Google Images ở phía trên)",
+                    key="new_drink_image_url",
+                )
                 add_drink = st.form_submit_button("Thêm thức uống")
             if add_drink:
                 if new_name.strip() and new_name.strip() not in DRINKS:
@@ -1012,12 +1177,19 @@ elif page == "Admin":
                 edit_name = st.selectbox("Chọn thức uống:", list(DRINKS), key="edit_drink")
                 current = DRINKS[edit_name]
                 cur_prices = current.get("prices", {})
+                edit_image_key = f"edit_drink_image_url_{edit_name}"
+                if edit_image_key not in st.session_state:
+                    st.session_state[edit_image_key] = current.get("image", "")
+                render_google_image_picker(
+                    f"edit_drink_image_picker_{edit_name}",
+                    edit_image_key,
+                )
                 with st.form("edit_drink_form"):
                     edited_name = st.text_input("Tên hiển thị", value=edit_name)
                     e_s = st.number_input("Giá size S (₫)", min_value=0, step=1000, value=int(cur_prices.get("S", 30000)))
                     e_m = st.number_input("Giá size M (₫)", min_value=0, step=1000, value=int(cur_prices.get("M", 38000)))
                     e_l = st.number_input("Giá size L (₫)", min_value=0, step=1000, value=int(cur_prices.get("L", 45000)))
-                    e_image = st.text_input("URL ảnh", value=current.get("image", ""))
+                    e_image = st.text_input("URL ảnh", key=edit_image_key)
                     save_drink = st.form_submit_button("Lưu thay đổi")
                 if save_drink:
                     if edited_name.strip() and (edited_name.strip() == edit_name or edited_name.strip() not in DRINKS):
