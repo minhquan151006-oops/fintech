@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from html import escape
+from html.parser import HTMLParser
 import base64
 import hmac
 import json
@@ -345,120 +346,279 @@ def show_menu_image(image_source) -> bool:
         return False
 
 
-def extract_google_image_query(google_url: str):
-    """Return (query, direct_image_url) from a Google Images URL."""
-    parsed = urlparse(str(google_url or "").strip())
-    host_parts = (parsed.hostname or "").lower().split(".")
-    if parsed.scheme not in ("http", "https") or "google" not in host_parts:
-        raise ValueError("Dán một liên kết Google Images hợp lệ (google.com hoặc tên miền Google theo quốc gia).")
+class BingImageTileParser(HTMLParser):
+    """Extract image metadata embedded in Bing's public image-result tiles."""
 
-    params = parse_qs(parsed.query)
-    direct_values = params.get("imgurl") or params.get("mediaurl")
-    if direct_values:
-        direct_url = direct_values[0].strip()
-        if urlparse(direct_url).scheme in ("http", "https"):
-            return "", direct_url
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.results = []
 
-    query_values = params.get("q") or params.get("query")
-    query = query_values[0].strip() if query_values else ""
-    if not query:
-        raise ValueError("Không tìm thấy từ khóa trong liên kết. Hãy sao chép URL trang kết quả Google Images.")
-    return query, ""
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "a":
+            return
+        attributes = dict(attrs)
+        if "iusc" not in (attributes.get("class") or "").split():
+            return
 
+        metadata = attributes.get("m")
+        if not metadata:
+            return
+        try:
+            item = json.loads(metadata)
+        except (TypeError, json.JSONDecodeError):
+            return
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def search_google_images_with_serpapi(query: str, api_key: str, limit: int = 8) -> list:
-    """Search Google Images via SerpApi and return displayable source records."""
-    params = urlencode({
-        "engine": "google_images",
-        "q": query,
-        "api_key": api_key,
-        "safe": "active",
-        "hl": "vi",
-        "gl": "vn",
-        "ijn": "0",
-    })
-    request = Request(
-        "https://serpapi.com/search.json?" + params,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; MilkteaMenuImagePicker/1.0)"},
-    )
-    try:
-        with urlopen(request, timeout=25) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        if exc.code in (401, 403):
-            raise RuntimeError("SerpApi từ chối API key. Hãy kiểm tra SERPAPI_API_KEY trong Streamlit Secrets.")
-        raise RuntimeError(f"Không thể tìm ảnh lúc này (HTTP {exc.code}).")
-    except URLError:
-        raise RuntimeError("Không thể kết nối dịch vụ tìm ảnh. Hãy thử lại sau.")
-    except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
-        raise RuntimeError("Dịch vụ tìm ảnh phản hồi không hợp lệ hoặc quá thời gian.")
-
-    if payload.get("error"):
-        raise RuntimeError("SerpApi báo lỗi: " + str(payload["error"])[:240])
-
-    results = []
-    seen = set()
-    for item in payload.get("images_results", []) or []:
-        original = str(item.get("original") or "").strip()
-        thumbnail = str(item.get("thumbnail") or original).strip()
-        source_page = str(item.get("link") or "").strip()
-        if not original or urlparse(original).scheme not in ("http", "https") or original in seen:
-            continue
+        original = str(item.get("murl") or "").strip()
+        thumbnail = str(item.get("turl") or original).strip()
+        source_page = str(item.get("purl") or "").strip()
+        if not original or urlparse(original).scheme not in ("http", "https"):
+            return
+        if thumbnail and urlparse(thumbnail).scheme not in ("http", "https"):
+            thumbnail = original
         if source_page and urlparse(source_page).scheme not in ("http", "https"):
             source_page = ""
-        seen.add(original)
-        results.append({
-            "title": str(item.get("title") or "Ảnh từ Google Images"),
-            "source": str(item.get("source") or ""),
+
+        self.results.append({
+            "title": str(item.get("t") or "Ảnh từ Bing Images"),
+            "source": urlparse(source_page).netloc or "Bing Images",
             "original": original,
-            "thumbnail": thumbnail if urlparse(thumbnail).scheme in ("http", "https") else original,
+            "thumbnail": thumbnail or original,
             "source_page": source_page,
         })
-        if len(results) >= max(1, min(int(limit), 12)):
+
+
+def extract_image_search_query(search_url: str):
+    """Extract a search phrase or direct image URL from common search-result links."""
+    parsed = urlparse(str(search_url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Hãy dán một liên kết tìm kiếm ảnh hợp lệ.")
+
+    params = parse_qs(parsed.query)
+    for field in ("imgurl", "mediaurl", "image", "image_url"):
+        for value in params.get(field, []):
+            direct_url = value.strip()
+            if urlparse(direct_url).scheme in ("http", "https"):
+                return "", direct_url
+
+    # Common query names used by Google, Bing, DuckDuckGo, Yahoo, and other engines.
+    for field in ("q", "query", "p", "text", "wd", "k"):
+        values = params.get(field, [])
+        if values and values[0].strip():
+            return values[0].strip(), ""
+
+    raise ValueError(
+        "Không đọc được từ khóa từ liên kết này. Hãy sao chép URL trang kết quả "
+        "tìm kiếm có chứa từ khóa (ví dụ tham số q=...)."
+    )
+
+
+def _normalize_image_results(items, engine_name: str, limit: int = 8) -> list:
+    """Normalize and validate image results from different search engines."""
+    normalized = []
+    seen = set()
+    for item in items or []:
+        original = str(
+            item.get("original")
+            or item.get("image")
+            or item.get("image_url")
+            or item.get("murl")
+            or ""
+        ).strip()
+        thumbnail = str(
+            item.get("thumbnail")
+            or item.get("thumbnail_url")
+            or item.get("turl")
+            or original
+        ).strip()
+        source_page = str(
+            item.get("source_page")
+            or item.get("url")
+            or item.get("link")
+            or item.get("purl")
+            or ""
+        ).strip()
+
+        if not original or urlparse(original).scheme not in ("http", "https") or original in seen:
+            continue
+        if thumbnail and urlparse(thumbnail).scheme not in ("http", "https"):
+            thumbnail = original
+        if source_page and urlparse(source_page).scheme not in ("http", "https"):
+            source_page = ""
+
+        seen.add(original)
+        normalized.append({
+            "title": str(item.get("title") or item.get("name") or f"Ảnh từ {engine_name}"),
+            "source": str(item.get("source") or urlparse(source_page).netloc or engine_name),
+            "original": original,
+            "thumbnail": thumbnail or original,
+            "source_page": source_page,
+        })
+        if len(normalized) >= max(1, min(int(limit), 12)):
             break
-    return results
+    return normalized
 
 
-def render_google_image_picker(prefix: str, image_widget_key: str) -> None:
-    """Let admins turn a Google Images results link into a selectable image URL."""
-    with st.expander("🔎 Tìm và chọn ảnh từ Google Images", expanded=False):
-        google_link = st.text_input(
-            "Dán liên kết trang kết quả Google Images",
-            key=f"{prefix}_google_link",
-            placeholder="https://www.google.com/search?tbm=isch&q=...",
-            help="Sao chép URL từ trang Google Images. Ứng dụng sẽ lấy từ khóa và tìm ảnh phù hợp.",
+def search_bing_images(query: str, limit: int = 8) -> list:
+    """Search Bing Images using its public HTML results page; no API key required."""
+    params = urlencode({
+        "q": query,
+        "form": "HDRSC3",
+        "first": "1",
+        "safeSearch": "Strict",
+        "setlang": "vi-VN",
+    })
+    request = Request(
+        "https://www.bing.com/images/search?" + params,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+        },
+    )
+    try:
+        with urlopen(request, timeout=18) as response:
+            page = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        raise RuntimeError(f"Bing Images từ chối yêu cầu (HTTP {exc.code}).")
+    except (URLError, TimeoutError):
+        raise RuntimeError("Không thể kết nối Bing Images hoặc yêu cầu đã quá thời gian.")
+
+    parser = BingImageTileParser()
+    parser.feed(page)
+    return _normalize_image_results(parser.results, "Bing Images", limit)
+
+
+def search_duckduckgo_images(query: str, limit: int = 8) -> list:
+    """Search DuckDuckGo Images through its public HTML/JSON endpoints; no API key required."""
+    landing_params = urlencode({
+        "q": query,
+        "iax": "images",
+        "ia": "images",
+    })
+    landing_url = "https://duckduckgo.com/?" + landing_params
+    landing_request = Request(
+        landing_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+        },
+    )
+    try:
+        with urlopen(landing_request, timeout=18) as response:
+            landing_page = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        raise RuntimeError(f"DuckDuckGo Images từ chối yêu cầu (HTTP {exc.code}).")
+    except (URLError, TimeoutError):
+        raise RuntimeError("Không thể kết nối DuckDuckGo Images hoặc yêu cầu đã quá thời gian.")
+
+    token_match = re.search(r"""vqd\s*[:=]\s*["']([^"']+)["']""", landing_page)
+    if not token_match:
+        raise RuntimeError("DuckDuckGo không cấp mã tìm kiếm (có thể đang giới hạn yêu cầu).")
+
+    image_params = urlencode({
+        "l": "us-en",
+        "o": "json",
+        "q": query,
+        "vqd": token_match.group(1),
+        "f": ",,,,,",
+        "p": "1",
+    })
+    image_request = Request(
+        "https://duckduckgo.com/i.js?" + image_params,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+            "Accept": "application/json,text/javascript,*/*;q=0.8",
+            "Referer": landing_url,
+        },
+    )
+    try:
+        with urlopen(image_request, timeout=18) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+    except HTTPError as exc:
+        raise RuntimeError(f"DuckDuckGo không trả kết quả ảnh (HTTP {exc.code}).")
+    except (URLError, TimeoutError, json.JSONDecodeError):
+        raise RuntimeError("DuckDuckGo Images trả về dữ liệu không hợp lệ hoặc quá thời gian.")
+
+    return _normalize_image_results(payload.get("results", []), "DuckDuckGo Images", limit)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def search_images_without_api(query: str, engine: str = "Tự động (Bing → DuckDuckGo)", limit: int = 8):
+    """Search public image engines, optionally falling back from Bing to DuckDuckGo."""
+    providers = {
+        "Bing Images": search_bing_images,
+        "DuckDuckGo Images": search_duckduckgo_images,
+    }
+    if engine == "Tự động (Bing → DuckDuckGo)":
+        order = ["Bing Images", "DuckDuckGo Images"]
+    elif engine in providers:
+        order = [engine]
+    else:
+        raise ValueError("Công cụ tìm ảnh không được hỗ trợ.")
+
+    errors = []
+    for provider_name in order:
+        try:
+            results = providers[provider_name](query, limit)
+        except RuntimeError as exc:
+            errors.append(f"{provider_name}: {exc}")
+            continue
+
+        if results:
+            return results, provider_name
+        errors.append(f"{provider_name}: không tìm thấy ảnh.")
+
+    if errors:
+        raise RuntimeError(
+            "Không lấy được kết quả từ các công cụ tìm kiếm đã chọn. "
+            + " ".join(errors)
+            + " Bạn có thể thử lại sau hoặc chọn công cụ khác."
         )
+    return [], ""
+
+
+def render_image_search_picker(prefix: str, image_widget_key: str) -> None:
+    """Allow admins to select an image from Bing or DuckDuckGo search results."""
+    with st.expander("🔎 Tìm và chọn ảnh từ công cụ tìm kiếm", expanded=False):
+        search_link = st.text_input(
+            "Dán liên kết trang kết quả tìm kiếm ảnh",
+            key=f"{prefix}_search_link",
+            placeholder="Google, Bing hoặc DuckDuckGo Images URL",
+            help="Ứng dụng đọc từ khóa từ liên kết bạn dán, sau đó tìm ảnh bằng Bing hoặc DuckDuckGo.",
+        )
+        engine_choice = st.selectbox(
+            "Công cụ tìm ảnh",
+            [
+                "Tự động (Bing → DuckDuckGo)",
+                "Bing Images",
+                "DuckDuckGo Images",
+            ],
+            key=f"{prefix}_engine",
+            help="Chế độ tự động thử Bing trước và chuyển sang DuckDuckGo nếu Bing không trả kết quả.",
+        )
+
         if st.button("Tìm ảnh", key=f"{prefix}_search_button"):
+            st.session_state.pop(f"{prefix}_search_error", None)
+            st.session_state.pop(f"{prefix}_search_note", None)
             try:
-                query, direct_image = extract_google_image_query(google_link)
+                query, direct_image = extract_image_search_query(search_link)
                 if direct_image:
                     st.session_state[f"{prefix}_results"] = [{
-                        "title": "Ảnh được chọn từ liên kết Google",
-                        "source": "Google Images",
+                        "title": "Ảnh từ liên kết bạn cung cấp",
+                        "source": urlparse(search_link).netloc,
                         "original": direct_image,
                         "thumbnail": direct_image,
-                        "source_page": google_link.strip(),
+                        "source_page": search_link.strip(),
                     }]
-                    st.session_state[f"{prefix}_search_note"] = "Đã nhận diện liên kết ảnh trực tiếp."
+                    st.session_state[f"{prefix}_search_note"] = "Đã nhận diện URL ảnh trực tiếp trong liên kết."
                 else:
-                    api_key = get_secret("SERPAPI_API_KEY") or get_secret("SERPAPI_KEY")
-                    if not api_key:
-                        st.session_state[f"{prefix}_results"] = []
-                        st.session_state[f"{prefix}_search_error"] = (
-                            "Cần cấu hình SERPAPI_API_KEY trong Streamlit Secrets để tìm nhiều ảnh "
-                            "từ trang kết quả Google. Liên kết ảnh trực tiếp có chứa imgurl vẫn dùng được mà không cần key."
-                        )
-                    else:
-                        with st.spinner("Đang tìm ảnh trên Google Images..."):
-                            found = search_google_images_with_serpapi(query, api_key)
-                        st.session_state[f"{prefix}_results"] = found
-                        st.session_state[f"{prefix}_search_query"] = query
-                        st.session_state.pop(f"{prefix}_search_error", None)
-                        st.session_state[f"{prefix}_search_note"] = (
-                            f"Tìm thấy {len(found)} ảnh cho từ khóa: {query}"
-                            if found else f"Không tìm thấy ảnh phù hợp cho: {query}"
-                        )
+                    with st.spinner("Đang tìm ảnh, không cần API key..."):
+                        found, used_engine = search_images_without_api(query, engine_choice)
+                    st.session_state[f"{prefix}_results"] = found
+                    st.session_state[f"{prefix}_search_note"] = (
+                        f"Tìm thấy {len(found)} ảnh bằng {used_engine} cho từ khóa: {query}"
+                    )
             except ValueError as exc:
                 st.session_state[f"{prefix}_results"] = []
                 st.session_state[f"{prefix}_search_error"] = str(exc)
@@ -497,7 +657,10 @@ def render_google_image_picker(prefix: str, image_widget_key: str) -> None:
                     st.caption("Nguồn: " + selected["source"])
                 if selected.get("source_page"):
                     st.markdown(f"[Mở trang chứa ảnh]({selected['source_page']})")
-                st.caption("Ứng dụng lưu URL ảnh gốc; trang nguồn được cung cấp để bạn kiểm tra quyền sử dụng.")
+                st.caption(
+                    "Ứng dụng lưu URL ảnh gốc. Hãy kiểm tra quyền sử dụng và "
+                    "độ ổn định của ảnh tại website nguồn."
+                )
             if st.button("Dùng ảnh này cho món", key=f"{prefix}_use_image"):
                 st.session_state[image_widget_key] = selected["original"]
                 st.success("Đã đưa URL ảnh vào ô ảnh của món. Hãy tiếp tục lưu món như bình thường.")
@@ -1149,7 +1312,7 @@ elif page == "Admin":
                 unsafe_allow_html=True,
             )
             st.subheader("Thêm thức uống")
-            render_google_image_picker("new_drink_image_picker", "new_drink_image_url")
+            render_image_search_picker("new_drink_image_picker", "new_drink_image_url")
             with st.form("add_drink_form"):
                 new_name = st.text_input("Tên thức uống mới")
                 p_s = st.number_input("Giá size S (₫)", min_value=0, step=1000, value=30000)
@@ -1180,7 +1343,7 @@ elif page == "Admin":
                 edit_image_key = f"edit_drink_image_url_{edit_name}"
                 if edit_image_key not in st.session_state:
                     st.session_state[edit_image_key] = current.get("image", "")
-                render_google_image_picker(
+                render_image_search_picker(
                     f"edit_drink_image_picker_{edit_name}",
                     edit_image_key,
                 )
