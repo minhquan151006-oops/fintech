@@ -610,8 +610,10 @@ def search_duckduckgo_images(query: str, limit: int = 8) -> list:
             fallback_request = Request(fallback_url, headers=headers)
             with opener.open(fallback_request, timeout=20) as response:
                 token_page = response.read().decode("utf-8", errors="replace")
-        except RuntimeError as exc:
-            raise RuntimeError("DuckDuckGo không trả mã tìm kiếm. " + str(exc)) from exc
+        except HTTPError as exc:
+            raise RuntimeError(f"DuckDuckGo không trả mã tìm kiếm (HTTP {exc.code}).") from exc
+        except (URLError, TimeoutError) as exc:
+            raise RuntimeError("DuckDuckGo không trả mã tìm kiếm vì kết nối bị gián đoạn.") from exc
         token = _extract_duckduckgo_vqd(token_page)
 
     if not token:
