@@ -548,7 +548,7 @@ def search_bing_images(query: str, limit: int = 8) -> list:
 
         # The image HTML may embed image URLs in JSON/script data even when
         # the page omits the usual iusc anchors.
-        for match in re.finditer(r'"(?:murl|imgurl|image)"\s*:\s*"((?:https?:)?\\?/\\?/[^"]+)"', page):
+        for match in re.finditer(r'"(?:murl|imgurl|image)"\s*:\s*"([^"]+)"', page):
             candidate = match.group(1).replace("\\/", "/").replace("\\u0026", "&")
             if candidate.startswith("//"):
                 candidate = "https:" + candidate
@@ -567,8 +567,8 @@ def _extract_duckduckgo_vqd(page: str) -> str:
     """Find DDG's per-query token across its common response formats."""
     patterns = [
         r'vqd=([0-9-]+)(?:&|["\'<])',
-        r'vqd\\s*[:=]\\s*["\']([^"\']+)["\']',
-        r'"vqd"\\s*:\\s*"([^"]+)"',
+        r'vqd\s*[:=]\s*["\']([^"\']+)["\']',
+        r'"vqd"\s*:\s*"([^"]+)"',
     ]
     for pattern in patterns:
         match = re.search(pattern, page)
@@ -634,7 +634,11 @@ def search_duckduckgo_images(query: str, limit: int = 8) -> list:
     except json.JSONDecodeError as exc:
         raise RuntimeError("DuckDuckGo trả về dữ liệu không phải JSON (có thể là trang xác minh).") from exc
 
-    results = _normalize_image_results(payload.get("results", []), "DuckDuckGo Images", limit)
+    results = _normalize_image_results(
+        payload.get("results") or payload.get("images_results") or payload.get("items") or [],
+        "DuckDuckGo Images",
+        limit,
+    )
     if not results:
         raise RuntimeError("DuckDuckGo phản hồi thành công nhưng không có URL ảnh trong kết quả.")
     return results
