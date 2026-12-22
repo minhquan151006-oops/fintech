@@ -388,12 +388,28 @@ class BingImageTileParser(HTMLParser):
 
 
 def extract_image_search_query(search_url: str):
-    """Extract a search phrase or direct image URL from common search-result links."""
-    parsed = urlparse(str(search_url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("Hãy dán một liên kết tìm kiếm ảnh hợp lệ.")
+    """Extract a search phrase or direct image URL from common search-result links.
 
-    params = parse_qs(parsed.query)
+    Browsers often copy search-result addresses without the https:// prefix.
+    Normalize those first so links such as 'google.com/search?q=...' work too.
+    """
+    raw_url = str(search_url or "").strip()
+    if not raw_url:
+        raise ValueError("Hãy dán liên kết tìm kiếm ảnh hoặc URL ảnh.")
+
+    # Accept https://..., http://..., //host/path, and host/path formats.
+    if raw_url.startswith("//"):
+        raw_url = "https:" + raw_url
+    elif not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw_url):
+        raw_url = "https://" + raw_url.lstrip("/")
+
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Liên kết không hợp lệ. Hãy dán URL bắt đầu bằng tên miền tìm kiếm.")
+
+    params = parse_qs(parsed.query, keep_blank_values=False)
+
+    # Some search links wrap the actual URL in a redirect parameter.
     for field in ("imgurl", "mediaurl", "image", "image_url"):
         for value in params.get(field, []):
             direct_url = value.strip()
@@ -407,8 +423,8 @@ def extract_image_search_query(search_url: str):
             return values[0].strip(), ""
 
     raise ValueError(
-        "Không đọc được từ khóa từ liên kết này. Hãy sao chép URL trang kết quả "
-        "tìm kiếm có chứa từ khóa (ví dụ tham số q=...)."
+        "Không tìm thấy từ khóa trong liên kết này. Hãy sao chép URL trang kết quả "
+        "tìm kiếm có chứa từ khóa, ví dụ google.com/search?q=banh+trang+tron."
     )
 
 
