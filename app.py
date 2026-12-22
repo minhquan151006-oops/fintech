@@ -9,8 +9,9 @@ from pathlib import Path
 import re
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
+from http.cookiejar import CookieJar
 from urllib.parse import parse_qs, quote, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 from google import genai
 from google.genai import types
@@ -589,9 +590,12 @@ def search_duckduckgo_images(query: str, limit: int = 8) -> list:
         "Referer": "https://duckduckgo.com/",
     }
     token_page = ""
+    # Keep cookies between the landing request and i.js; DDG may bind its
+    # short-lived vqd token to the same session.
+    opener = build_opener(HTTPCookieProcessor(CookieJar()))
     try:
         request = Request(landing_url, data=body, headers=headers, method="POST")
-        with urlopen(request, timeout=20) as response:
+        with opener.open(request, timeout=20) as response:
             token_page = response.read().decode("utf-8", errors="replace")
     except HTTPError as exc:
         raise RuntimeError(f"DuckDuckGo không cấp mã tìm kiếm (HTTP {exc.code}).")
@@ -603,7 +607,9 @@ def search_duckduckgo_images(query: str, limit: int = 8) -> list:
         # A GET landing page is used as a compatibility fallback.
         fallback_url = landing_url + "?" + urlencode({"q": query, "iax": "images", "ia": "images"})
         try:
-            token_page = _fetch_search_page(fallback_url, headers)
+            fallback_request = Request(fallback_url, headers=headers)
+            with opener.open(fallback_request, timeout=20) as response:
+                token_page = response.read().decode("utf-8", errors="replace")
         except RuntimeError as exc:
             raise RuntimeError("DuckDuckGo không trả mã tìm kiếm. " + str(exc)) from exc
         token = _extract_duckduckgo_vqd(token_page)
@@ -625,10 +631,17 @@ def search_duckduckgo_images(query: str, limit: int = 8) -> list:
     image_headers = dict(headers)
     image_headers["Accept"] = "application/json,text/javascript,*/*;q=0.8"
     image_headers["Referer"] = landing_url + "?" + urlencode({"q": query})
-    payload_text = _fetch_search_page(
+    image_request = Request(
         "https://duckduckgo.com/i.js?" + image_params,
-        image_headers,
+        headers=image_headers,
     )
+    try:
+        with opener.open(image_request, timeout=20) as response:
+            payload_text = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        raise RuntimeError(f"DuckDuckGo Images trả HTTP {exc.code}.") from exc
+    except (URLError, TimeoutError) as exc:
+        raise RuntimeError("DuckDuckGo Images không phản hồi hoặc yêu cầu đã quá thời gian.") from exc
     try:
         payload = json.loads(payload_text)
     except json.JSONDecodeError as exc:
