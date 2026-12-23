@@ -1,0 +1,758 @@
+"""Landlord administration pages for the LEASE SMART Streamlit application."""
+from __future__ import annotations
+
+import calendar
+from datetime import date, datetime, timedelta
+from uuid import uuid4
+
+import streamlit as st
+
+
+def _id() -> str:
+    return uuid4().hex
+
+
+def _money(value) -> str:
+    return f"{int(round(float(value or 0))):,} VND"
+
+
+def _as_date(value) -> date:
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _month_iter(start: date, end: date):
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        yield year, month
+        if month == 12:
+            year, month = year + 1, 1
+        else:
+            month += 1
+
+
+def build_rent_schedule(lease: dict) -> list[dict]:
+    """Build calendar-month installments, prorating partial first/last months."""
+    start = _as_date(lease["start_date"])
+    end = _as_date(lease["end_date"])
+    if end < start:
+        raise ValueError("Lease end date must be on or after start date.")
+
+    monthly_rent = int(lease.get("monthly_rent", 0) or 0)
+    payment_day = max(1, min(28, int(lease.get("payment_day", 5) or 5)))
+    schedule = []
+
+    for year, month in _month_iter(start, end):
+        days_in_month = calendar.monthrange(year, month)[1]
+        period_start = max(start, date(year, month, 1))
+        period_end = min(end, date(year, month, days_in_month))
+        occupied_days = (period_end - period_start).days + 1
+        amount_due = int(round(monthly_rent * occupied_days / days_in_month))
+        due_date = date(year, month, payment_day)
+        if due_date < period_start or due_date > period_end:
+            due_date = period_start
+
+        schedule.append({
+            "id": _id(),
+            "lease_id": lease["id"],
+            "period": f"{year:04d}-{month:02d}",
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "due_date": due_date.isoformat(),
+            "amount_due": amount_due,
+            "amount_paid": 0,
+            "status": "Unpaid",
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        })
+    return schedule
+
+
+def _lease_label(lease: dict, properties_by_id: dict) -> str:
+    property_record = properties_by_id.get(lease.get("property_id"), {})
+    address = property_record.get("address") or property_record.get("name") or "Property"
+    return f"{address} · {lease.get('tenant_name', 'Tenant')} · {lease.get('id', '')[:8]}"
+
+
+def _active(lease: dict, today: date) -> bool:
+    try:
+        return _as_date(lease["start_date"]) <= today <= _as_date(lease["end_date"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _deposit_totals(lease_id: str, transactions: list[dict]) -> dict:
+    records = [x for x in transactions if x.get("lease_id") == lease_id]
+    received = sum(int(x.get("amount", 0) or 0) for x in records if x.get("direction") == "Received")
+    refunded = sum(int(x.get("amount", 0) or 0) for x in records if x.get("direction") == "Refunded")
+    deductions = sum(int(x.get("amount", 0) or 0) for x in records if x.get("direction") == "Deduction")
+    return {
+        "received": received,
+        "refunded": refunded,
+        "deductions": deductions,
+        "held": received - refunded - deductions,
+    }
+
+
+def _display_table(rows: list[dict], empty_message: str) -> None:
+    if rows:
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+    else:
+        st.info(empty_message)
+
+
+def _import_generated_contract(store, properties: list[dict], leases: list[dict]) -> None:
+    contract = st.session_state.get("lease_contract")
+    document = st.session_state.get("lease_document")
+    if contract is None or not document:
+        st.info("Generate a lease draft in Contract Builder first, then you can add it to the landlord register here.")
+        return
+
+    digest = contract.document_hash()
+    if any(x.get("contract_digest") == digest for x in leases):
+        st.success("This exact contract draft is already in your landlord register.")
+        return
+
+    st.write("**Generated contract ready to import**")
+    st.caption(
+        f"{contract.tenant_name or 'Tenant'} · {contract.property_address} · "
+        f"{_money(contract.monthly_rent)} / month"
+    )
+    if st.button("Add generated draft to landlord register", type="primary", key="import_generated_lease"):
+        matching_property = next(
+            (
+                p for p in properties
+                if str(p.get("address", "")).strip().casefold()
+                == contract.property_address.strip().casefold()
+            ),
+            None,
+        )
+        if matching_property is None:
+            matching_property = {
+                "id": _id(),
+                "name": contract.property_description[:80] or contract.property_address[:80],
+                "address": contract.property_address,
+                "property_type": "Residential",
+                "bedrooms": 0,
+                "area_sqm": 0,
+                "notes": "Created from Contract Builder.",
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            store.save_record("properties", matching_property)
+
+        lease = {
+            "id": _id(),
+            "property_id": matching_property["id"],
+            "landlord_name": contract.landlord_name,
+            "tenant_name": contract.tenant_name,
+            "tenant_contact": "",
+            "start_date": contract.start_date.isoformat(),
+            "end_date": contract.end_date.isoformat(),
+            "monthly_rent": int(contract.monthly_rent),
+            "security_deposit": int(contract.security_deposit),
+            "payment_day": int(contract.payment_day),
+            "payment_method": contract.payment_method,
+            "status": "Active" if _active(
+                {"start_date": contract.start_date, "end_date": contract.end_date}, date.today()
+            ) else "Draft",
+            "contract_digest": digest,
+            "notice_days": int(contract.notice_days),
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        store.save_record("leases", lease)
+        for installment in build_rent_schedule(lease):
+            store.save_record("rent_installments", installment)
+        st.success("Draft imported, property linked and rent schedule created.")
+        st.rerun()
+
+
+def render_landlord_admin(store) -> None:
+    """Render property, rent, deposit, inventory, handover and renewal management."""
+    today = date.today()
+    properties = store.list_records("properties")
+    leases = store.list_records("leases")
+    installments = store.list_records("rent_installments")
+    rent_transactions = store.list_records("rent_transactions")
+    deposit_transactions = store.list_records("deposit_transactions")
+    inventory_items = store.list_records("inventory_items")
+    handovers = store.list_records("handovers")
+    renewals = store.list_records("renewals")
+
+    properties_by_id = {x["id"]: x for x in properties}
+    leases_by_id = {x["id"]: x for x in leases}
+    active_leases = [x for x in leases if _active(x, today) and x.get("status") != "Terminated"]
+
+    st.subheader("Landlord workspace")
+    st.caption("Manage properties, lease cash flows, deposits, handovers and renewals from one place.")
+    _import_generated_contract(store, properties, leases)
+
+    overview, property_tab, finance_tab, inventory_tab, renewal_tab = st.tabs(
+        ["Overview", "Properties & leases", "Rent & deposits", "Inventory & handover", "Renewals & reports"]
+    )
+
+    with overview:
+        expected_monthly = sum(int(x.get("monthly_rent", 0) or 0) for x in active_leases)
+        outstanding = sum(
+            max(0, int(x.get("amount_due", 0) or 0) - int(x.get("amount_paid", 0) or 0))
+            for x in installments
+        )
+        overdue = [
+            x for x in installments
+            if _as_date(x.get("due_date", today.isoformat())) < today
+            and int(x.get("amount_due", 0) or 0) > int(x.get("amount_paid", 0) or 0)
+        ]
+        deposit_held = sum(_deposit_totals(x["id"], deposit_transactions)["held"] for x in leases)
+        received_this_month = sum(
+            int(x.get("amount", 0) or 0)
+            for x in rent_transactions
+            if str(x.get("paid_date", "")).startswith(today.strftime("%Y-%m"))
+        )
+        occupied_property_ids = {x.get("property_id") for x in active_leases}
+        occupancy = (
+            len(occupied_property_ids) / len(properties) * 100 if properties else 0
+        )
+
+        metrics = st.columns(5)
+        metrics[0].metric("Properties", len(properties))
+        metrics[1].metric("Active leases", len(active_leases))
+        metrics[2].metric("Occupancy", f"{occupancy:.0f}%")
+        metrics[3].metric("Expected monthly rent", _money(expected_monthly))
+        metrics[4].metric("Outstanding rent", _money(outstanding))
+
+        second = st.columns(3)
+        second[0].metric("Rent collected this month", _money(received_this_month))
+        second[1].metric("Overdue installments", len(overdue))
+        second[2].metric("Deposits currently held", _money(deposit_held))
+
+        st.markdown("#### Upcoming lease expirations")
+        upcoming = []
+        for lease in leases:
+            try:
+                end_date = _as_date(lease["end_date"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            days_left = (end_date - today).days
+            if 0 <= days_left <= 90 and lease.get("status") != "Terminated":
+                upcoming.append({
+                    "Property": _lease_label(lease, properties_by_id),
+                    "Tenant": lease.get("tenant_name", ""),
+                    "Expiry date": end_date.isoformat(),
+                    "Days remaining": days_left,
+                    "Monthly rent": _money(lease.get("monthly_rent", 0)),
+                })
+        upcoming.sort(key=lambda x: x["Days remaining"])
+        _display_table(upcoming, "No leases are expiring in the next 90 days.")
+
+        st.markdown("#### Monthly rent performance")
+        months = []
+        expected_values = []
+        collected_values = []
+        for offset in range(5, -1, -1):
+            month_index = today.year * 12 + today.month - 1 - offset
+            year, month0 = divmod(month_index, 12)
+            month = month0 + 1
+            label = f"{year:04d}-{month:02d}"
+            months.append(label)
+            expected_values.append(sum(
+                int(x.get("amount_due", 0) or 0)
+                for x in installments if str(x.get("period", "")) == label
+            ))
+            collected_values.append(sum(
+                int(x.get("amount", 0) or 0)
+                for x in rent_transactions if str(x.get("paid_date", "")).startswith(label)
+            ))
+        if any(expected_values) or any(collected_values):
+            st.bar_chart(
+                {"Month": months, "Expected": expected_values, "Collected": collected_values},
+                x="Month",
+                y=["Expected", "Collected"],
+                use_container_width=True,
+            )
+        else:
+            st.info("Rent analytics will appear after you add leases and record payments.")
+
+        if overdue:
+            st.warning(f"{len(overdue)} rent installment(s) are overdue. Review them in Rent & deposits.")
+
+    with property_tab:
+        st.markdown("#### Property portfolio")
+        property_rows = []
+        for prop in properties:
+            related = [x for x in active_leases if x.get("property_id") == prop["id"]]
+            property_rows.append({
+                "Property": prop.get("name") or prop.get("address", ""),
+                "Address": prop.get("address", ""),
+                "Type": prop.get("property_type", ""),
+                "Bedrooms": prop.get("bedrooms", 0),
+                "Occupancy": "Occupied" if related else "Available",
+                "Active tenant(s)": ", ".join(x.get("tenant_name", "") for x in related),
+            })
+        _display_table(property_rows, "No properties yet. Add your first rental property below.")
+
+        with st.expander("Add property", expanded=not properties):
+            with st.form("landlord_add_property_form"):
+                col1, col2 = st.columns(2)
+                with col1:
+                    prop_name = st.text_input("Property name / unit label")
+                    prop_address = st.text_area("Full property address")
+                    prop_type = st.selectbox("Property type", ["Apartment", "House", "Studio", "Room", "Villa", "Other"])
+                with col2:
+                    bedrooms = st.number_input("Bedrooms", min_value=0, max_value=50, value=1)
+                    area_sqm = st.number_input("Area (m²)", min_value=0.0, max_value=100000.0, value=50.0, step=5.0)
+                    prop_notes = st.text_area("Property notes")
+                save_property = st.form_submit_button("Save property", type="primary")
+            if save_property:
+                if not prop_address.strip():
+                    st.error("Property address is required.")
+                elif any(x.get("address", "").strip().casefold() == prop_address.strip().casefold() for x in properties):
+                    st.error("A property with this address already exists.")
+                else:
+                    store.save_record("properties", {
+                        "id": _id(),
+                        "name": prop_name.strip() or prop_address.strip()[:80],
+                        "address": prop_address.strip(),
+                        "property_type": prop_type,
+                        "bedrooms": int(bedrooms),
+                        "area_sqm": float(area_sqm),
+                        "notes": prop_notes.strip(),
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    })
+                    st.success("Property saved.")
+                    st.rerun()
+
+        if properties:
+            st.markdown("#### Add a lease to a property")
+            with st.form("landlord_add_lease_form"):
+                property_id = st.selectbox(
+                    "Property",
+                    options=[x["id"] for x in properties],
+                    format_func=lambda value: properties_by_id[value].get("name") or properties_by_id[value].get("address", ""),
+                )
+                tenant_name = st.text_input("Tenant full name")
+                tenant_contact = st.text_input("Tenant email / phone (optional)")
+                c1, c2 = st.columns(2)
+                with c1:
+                    lease_start = st.date_input("Lease start", value=today, key="admin_lease_start")
+                    monthly_rent = st.number_input("Monthly rent (VND)", min_value=0, value=10_000_000, step=500_000)
+                    deposit_amount = st.number_input("Agreed security deposit (VND)", min_value=0, value=20_000_000, step=500_000)
+                with c2:
+                    lease_end = st.date_input("Lease end", value=date(today.year + 1, today.month, today.day), key="admin_lease_end")
+                    payment_day = st.number_input("Rent due day", min_value=1, max_value=28, value=5)
+                    payment_method = st.selectbox("Payment method", ["Bank transfer", "Cash", "Other"])
+                create_lease = st.form_submit_button("Create lease and rent schedule", type="primary")
+            if create_lease:
+                if not tenant_name.strip():
+                    st.error("Tenant name is required.")
+                elif lease_end < lease_start:
+                    st.error("Lease end date must be on or after its start date.")
+                else:
+                    lease = {
+                        "id": _id(),
+                        "property_id": property_id,
+                        "landlord_name": "",
+                        "tenant_name": tenant_name.strip(),
+                        "tenant_contact": tenant_contact.strip(),
+                        "start_date": lease_start.isoformat(),
+                        "end_date": lease_end.isoformat(),
+                        "monthly_rent": int(monthly_rent),
+                        "security_deposit": int(deposit_amount),
+                        "payment_day": int(payment_day),
+                        "payment_method": payment_method,
+                        "status": "Active" if lease_start <= today <= lease_end else "Upcoming",
+                        "contract_digest": "",
+                        "notice_days": 30,
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    }
+                    store.save_record("leases", lease)
+                    for installment in build_rent_schedule(lease):
+                        store.save_record("rent_installments", installment)
+                    st.success("Lease and monthly rent schedule created.")
+                    st.rerun()
+
+        if properties:
+            st.markdown("#### Property records")
+            property_to_remove = st.selectbox(
+                "Select a vacant property to remove",
+                options=[""] + [x["id"] for x in properties if not any(l.get("property_id") == x["id"] for l in leases)],
+                format_func=lambda value: "Choose a property" if not value else properties_by_id[value].get("name", properties_by_id[value].get("address", "")),
+                key="remove_vacant_property",
+            )
+            if property_to_remove and st.button("Delete selected vacant property", key="delete_vacant_property"):
+                store.delete_record("properties", property_to_remove)
+                st.success("Property deleted.")
+                st.rerun()
+
+    with finance_tab:
+        st.markdown("#### Rent collection")
+        if not leases:
+            st.info("Add a property and lease first.")
+        else:
+            selected_lease_id = st.selectbox(
+                "Select lease",
+                options=[x["id"] for x in leases],
+                format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
+                key="finance_selected_lease",
+            )
+            selected_lease = leases_by_id[selected_lease_id]
+            lease_installments = sorted(
+                [x for x in installments if x.get("lease_id") == selected_lease_id],
+                key=lambda x: x.get("due_date", ""),
+            )
+            lease_transactions = sorted(
+                [x for x in rent_transactions if x.get("lease_id") == selected_lease_id],
+                key=lambda x: x.get("paid_date", ""),
+                reverse=True,
+            )
+            if not lease_installments:
+                if st.button("Generate missing rent schedule", key="generate_rent_schedule"):
+                    for item in build_rent_schedule(selected_lease):
+                        store.save_record("rent_installments", item)
+                    st.success("Rent schedule created.")
+                    st.rerun()
+
+            st.markdown("##### Installment ledger")
+            installment_rows = [{
+                "Period": x.get("period"),
+                "Due date": x.get("due_date"),
+                "Due": _money(x.get("amount_due", 0)),
+                "Paid": _money(x.get("amount_paid", 0)),
+                "Balance": _money(max(0, int(x.get("amount_due", 0)) - int(x.get("amount_paid", 0)))),
+                "Status": x.get("status", "Unpaid"),
+            } for x in lease_installments]
+            _display_table(installment_rows, "No rent schedule has been created.")
+
+            unpaid = [
+                x for x in lease_installments
+                if int(x.get("amount_paid", 0) or 0) < int(x.get("amount_due", 0) or 0)
+            ]
+            if unpaid:
+                with st.expander("Record a rent payment", expanded=True):
+                    with st.form("record_rent_transaction_form"):
+                        installment_id = st.selectbox(
+                            "Installment",
+                            options=[x["id"] for x in unpaid],
+                            format_func=lambda value: (
+                                f"{next(x['period'] for x in unpaid if x['id'] == value)} · "
+                                f"Outstanding {_money(next(int(x['amount_due'])-int(x.get('amount_paid',0)) for x in unpaid if x['id'] == value))}"
+                            ),
+                        )
+                        installment = next(x for x in unpaid if x["id"] == installment_id)
+                        balance = int(installment["amount_due"]) - int(installment.get("amount_paid", 0))
+                        amount_received = st.number_input("Amount received (VND)", min_value=1, max_value=max(1, balance), value=max(1, balance), step=100_000)
+                        paid_date = st.date_input("Payment date", value=today)
+                        payment_method_record = st.selectbox("Received by", ["Bank transfer", "Cash", "Other"])
+                        payment_reference = st.text_input("Transaction reference / note")
+                        save_payment = st.form_submit_button("Record payment", type="primary")
+                    if save_payment:
+                        transaction = {
+                            "id": _id(),
+                            "lease_id": selected_lease_id,
+                            "installment_id": installment_id,
+                            "period": installment.get("period"),
+                            "amount": int(amount_received),
+                            "paid_date": paid_date.isoformat(),
+                            "method": payment_method_record,
+                            "reference": payment_reference.strip(),
+                            "created_at": datetime.now().isoformat(timespec="seconds"),
+                        }
+                        store.save_record("rent_transactions", transaction)
+                        installment["amount_paid"] = int(installment.get("amount_paid", 0)) + int(amount_received)
+                        installment["status"] = "Paid" if installment["amount_paid"] >= int(installment["amount_due"]) else "Partial"
+                        store.save_record("rent_installments", installment)
+                        st.success("Rent payment recorded.")
+                        st.rerun()
+
+            st.markdown("##### Payment history")
+            _display_table([{
+                "Date": x.get("paid_date"),
+                "Period": x.get("period"),
+                "Amount": _money(x.get("amount", 0)),
+                "Method": x.get("method"),
+                "Reference": x.get("reference", ""),
+            } for x in lease_transactions], "No rent payments recorded yet.")
+
+            st.divider()
+            st.markdown("#### Security deposit ledger")
+            deposit = _deposit_totals(selected_lease_id, deposit_transactions)
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Agreed deposit", _money(selected_lease.get("security_deposit", 0)))
+            c2.metric("Received", _money(deposit["received"]))
+            c3.metric("Refunded / deducted", _money(deposit["refunded"] + deposit["deductions"]))
+            c4.metric("Held balance", _money(deposit["held"]))
+
+            with st.form("record_deposit_transaction_form"):
+                direction = st.selectbox("Deposit transaction", ["Received", "Refunded", "Deduction"])
+                deposit_amount_input = st.number_input("Amount (VND)", min_value=1, value=1, step=100_000)
+                deposit_date = st.date_input("Transaction date", value=today, key="deposit_transaction_date")
+                deposit_note = st.text_input("Reason / reference")
+                save_deposit = st.form_submit_button("Save deposit transaction")
+            if save_deposit:
+                if direction in ("Refunded", "Deduction") and int(deposit_amount_input) > deposit["held"]:
+                    st.error("Refund or deduction cannot exceed the deposit currently held.")
+                elif direction == "Received" and deposit["received"] + int(deposit_amount_input) > int(selected_lease.get("security_deposit", 0)):
+                    st.error("Received deposit cannot exceed the agreed security deposit.")
+                else:
+                    store.save_record("deposit_transactions", {
+                        "id": _id(),
+                        "lease_id": selected_lease_id,
+                        "direction": direction,
+                        "amount": int(deposit_amount_input),
+                        "transaction_date": deposit_date.isoformat(),
+                        "note": deposit_note.strip(),
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    })
+                    st.success("Deposit transaction recorded.")
+                    st.rerun()
+
+            deposit_rows = [{
+                "Date": x.get("transaction_date"),
+                "Type": x.get("direction"),
+                "Amount": _money(x.get("amount", 0)),
+                "Note": x.get("note", ""),
+            } for x in deposit_transactions if x.get("lease_id") == selected_lease_id]
+            _display_table(deposit_rows, "No deposit transactions recorded.")
+
+    with inventory_tab:
+        st.markdown("#### Move-in / move-out inventory")
+        if not leases:
+            st.info("Create a lease before recording inventory or handover.")
+        else:
+            selected_lease_id = st.selectbox(
+                "Select lease for inventory",
+                options=[x["id"] for x in leases],
+                format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
+                key="inventory_selected_lease",
+            )
+            lease_inventory = [x for x in inventory_items if x.get("lease_id") == selected_lease_id]
+            with st.form("add_inventory_item_form"):
+                c1, c2 = st.columns(2)
+                with c1:
+                    item_name = st.text_input("Item / fixture")
+                    item_quantity = st.number_input("Quantity", min_value=1, max_value=1000, value=1)
+                with c2:
+                    condition_in = st.selectbox("Move-in condition", ["New", "Good", "Fair", "Damaged", "Not tested"])
+                    item_notes = st.text_area("Notes / serial number")
+                add_item = st.form_submit_button("Add inventory item")
+            if add_item:
+                if not item_name.strip():
+                    st.error("Item name is required.")
+                else:
+                    store.save_record("inventory_items", {
+                        "id": _id(),
+                        "lease_id": selected_lease_id,
+                        "item_name": item_name.strip(),
+                        "quantity": int(item_quantity),
+                        "condition_in": condition_in,
+                        "condition_out": "",
+                        "notes": item_notes.strip(),
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    })
+                    st.success("Inventory item added.")
+                    st.rerun()
+
+            _display_table([{
+                "Item": x.get("item_name"),
+                "Quantity": x.get("quantity"),
+                "Move-in condition": x.get("condition_in"),
+                "Move-out condition": x.get("condition_out") or "Not recorded",
+                "Notes": x.get("notes", ""),
+            } for x in lease_inventory], "No inventory items recorded for this lease.")
+
+            if lease_inventory:
+                item_ids = [x["id"] for x in lease_inventory]
+                with st.form("update_inventory_condition_form"):
+                    item_id = st.selectbox(
+                        "Update move-out condition",
+                        options=item_ids,
+                        format_func=lambda value: next(x["item_name"] for x in lease_inventory if x["id"] == value),
+                    )
+                    condition_out = st.selectbox("Condition at move-out", ["Good", "Fair", "Damaged", "Missing", "Not inspected"])
+                    update_item_notes = st.text_input("Move-out notes")
+                    update_item = st.form_submit_button("Update item")
+                if update_item:
+                    item = next(x for x in lease_inventory if x["id"] == item_id)
+                    item["condition_out"] = condition_out
+                    if update_item_notes.strip():
+                        item["notes"] = (item.get("notes", "") + " | Move-out: " + update_item_notes.strip()).strip(" |")
+                    store.save_record("inventory_items", item)
+                    st.success("Inventory condition updated.")
+                    st.rerun()
+
+            st.divider()
+            st.markdown("#### Handover reports")
+            with st.form("add_handover_form"):
+                handover_stage = st.selectbox("Handover stage", ["Check-in", "Check-out"])
+                handover_date = st.date_input("Handover date", value=today, key="admin_handover_date")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    electricity_reading = st.text_input("Electricity meter reading")
+                with c2:
+                    water_reading = st.text_input("Water meter reading")
+                with c3:
+                    key_count = st.number_input("Keys handed over", min_value=0, max_value=100, value=0)
+                handover_notes = st.text_area("Condition notes / issues")
+                landlord_ack = st.checkbox("Landlord acknowledges this report")
+                tenant_ack = st.checkbox("Tenant acknowledges this report")
+                save_handover = st.form_submit_button("Save handover report")
+            if save_handover:
+                handover = {
+                    "id": _id(),
+                    "lease_id": selected_lease_id,
+                    "stage": handover_stage,
+                    "handover_date": handover_date.isoformat(),
+                    "electricity_reading": electricity_reading.strip(),
+                    "water_reading": water_reading.strip(),
+                    "key_count": int(key_count),
+                    "notes": handover_notes.strip(),
+                    "landlord_acknowledged": bool(landlord_ack),
+                    "tenant_acknowledged": bool(tenant_ack),
+                    "status": "Acknowledged" if landlord_ack and tenant_ack else "Pending acknowledgement",
+                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                store.save_record("handovers", handover)
+                st.success("Handover report saved.")
+                st.rerun()
+
+            related_handovers = sorted(
+                [x for x in handovers if x.get("lease_id") == selected_lease_id],
+                key=lambda x: x.get("handover_date", ""),
+                reverse=True,
+            )
+            _display_table([{
+                "Stage": x.get("stage"),
+                "Date": x.get("handover_date"),
+                "Electricity": x.get("electricity_reading"),
+                "Water": x.get("water_reading"),
+                "Keys": x.get("key_count"),
+                "Acknowledgement": x.get("status"),
+                "Notes": x.get("notes", ""),
+            } for x in related_handovers], "No handover reports recorded.")
+
+    with renewal_tab:
+        st.markdown("#### Renewal pipeline")
+        expiring = []
+        for lease in leases:
+            try:
+                end = _as_date(lease["end_date"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            days_remaining = (end - today).days
+            if -30 <= days_remaining <= 120 and lease.get("status") != "Terminated":
+                expiring.append({
+                    "Lease": _lease_label(lease, properties_by_id),
+                    "Current expiry": end.isoformat(),
+                    "Days remaining": days_remaining,
+                    "Current rent": _money(lease.get("monthly_rent", 0)),
+                })
+        expiring.sort(key=lambda x: x["Days remaining"])
+        _display_table(expiring, "No lease expirations in the next 120 days.")
+
+        if leases:
+            with st.form("create_renewal_proposal_form"):
+                renewal_lease_id = st.selectbox(
+                    "Lease to renew",
+                    options=[x["id"] for x in leases],
+                    format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
+                )
+                source_lease = leases_by_id[renewal_lease_id]
+                try:
+                    default_new_end = _as_date(source_lease["end_date"]) + timedelta(days=365)
+                except (KeyError, ValueError):
+                    default_new_end = today + timedelta(days=365)
+                proposed_end = st.date_input("Proposed new end date", value=default_new_end, key="renewal_end_date")
+                proposed_rent = st.number_input(
+                    "Proposed monthly rent (VND)",
+                    min_value=0,
+                    value=int(source_lease.get("monthly_rent", 0) or 0),
+                    step=500_000,
+                )
+                renewal_notes = st.text_area("Renewal notes / revised terms")
+                submit_renewal = st.form_submit_button("Create renewal proposal", type="primary")
+            if submit_renewal:
+                if proposed_end <= _as_date(source_lease["end_date"]):
+                    st.error("The proposed end date must be later than the current lease expiry.")
+                else:
+                    store.save_record("renewals", {
+                        "id": _id(),
+                        "lease_id": renewal_lease_id,
+                        "proposed_end_date": proposed_end.isoformat(),
+                        "proposed_monthly_rent": int(proposed_rent),
+                        "notes": renewal_notes.strip(),
+                        "status": "Proposed",
+                        "created_at": datetime.now().isoformat(timespec="seconds"),
+                    })
+                    st.success("Renewal proposal created. The signed lease remains unchanged until a new contract is completed.")
+                    st.rerun()
+
+        st.markdown("#### Renewal decisions")
+        if renewals:
+            renewal_rows = [{
+                "Lease": _lease_label(leases_by_id.get(x.get("lease_id"), {}), properties_by_id),
+                "Proposed expiry": x.get("proposed_end_date"),
+                "Proposed rent": _money(x.get("proposed_monthly_rent", 0)),
+                "Status": x.get("status"),
+                "Notes": x.get("notes", ""),
+            } for x in renewals]
+            st.dataframe(renewal_rows, use_container_width=True, hide_index=True)
+            with st.form("update_renewal_status_form"):
+                renewal_id = st.selectbox(
+                    "Select proposal",
+                    options=[x["id"] for x in renewals],
+                    format_func=lambda value: next(
+                        f"{x.get('proposed_end_date')} · {_money(x.get('proposed_monthly_rent', 0))}"
+                        for x in renewals if x["id"] == value
+                    ),
+                )
+                renewal_status = st.selectbox(
+                    "Update status",
+                    ["Proposed", "Accepted - new contract required", "Declined", "Converted to new contract"],
+                )
+                save_renewal_status = st.form_submit_button("Update proposal status")
+            if save_renewal_status:
+                renewal = next(x for x in renewals if x["id"] == renewal_id)
+                renewal["status"] = renewal_status
+                renewal["updated_at"] = datetime.now().isoformat(timespec="seconds")
+                store.save_record("renewals", renewal)
+                st.success("Renewal status updated. The original lease has not been silently overwritten.")
+                st.rerun()
+        else:
+            st.info("No renewal proposals yet.")
+
+        st.divider()
+        st.markdown("#### Financial report")
+        period = st.selectbox(
+            "Report period",
+            ["Current month", "Last 3 months", "Current year", "All time"],
+            key="admin_financial_period",
+        )
+        if period == "Current month":
+            cutoff = today.replace(day=1)
+        elif period == "Last 3 months":
+            month_index = today.year * 12 + today.month - 1 - 2
+            year, month0 = divmod(month_index, 12)
+            cutoff = date(year, month0 + 1, 1)
+        elif period == "Current year":
+            cutoff = date(today.year, 1, 1)
+        else:
+            cutoff = date.min
+
+        filtered_transactions = [
+            x for x in rent_transactions
+            if x.get("paid_date") and _as_date(x["paid_date"]) >= cutoff
+        ]
+        collected = sum(int(x.get("amount", 0) or 0) for x in filtered_transactions)
+        scheduled = sum(
+            int(x.get("amount_due", 0) or 0)
+            for x in installments
+            if x.get("due_date") and _as_date(x["due_date"]) >= cutoff
+            and _as_date(x["due_date"]) <= today
+        )
+        outstanding_period = max(0, scheduled - collected)
+        report_cols = st.columns(3)
+        report_cols[0].metric("Rent scheduled", _money(scheduled))
+        report_cols[1].metric("Rent collected", _money(collected))
+        report_cols[2].metric("Scheduled less collected", _money(outstanding_period))
+        st.caption(
+            "This summary is based on recorded installments and payment entries. "
+            "It is an operational report, not an accounting or tax statement."
+        )
