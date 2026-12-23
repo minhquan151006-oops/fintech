@@ -247,7 +247,7 @@ with tab_admin:
             admin_password_input = st.text_input("Landlord administrator password", type="password")
             admin_login = st.form_submit_button("Unlock Landlord Admin", type="primary")
         if admin_login:
-            if hmac.compare_digest(admin_password_input, configured_password):
+            if hmac.compare_digest(admin_password_input.encode("utf-8"), configured_password.encode("utf-8")):
                 st.session_state["landlord_admin_authenticated"] = True
                 st.rerun()
             st.error("Incorrect administrator password.")
