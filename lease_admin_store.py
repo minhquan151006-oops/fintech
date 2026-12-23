@@ -1,0 +1,216 @@
+"""Persistence adapter for the single-landlord LEASE SMART admin workspace.
+
+Uses Supabase when server-side credentials are configured; otherwise SQLite is
+used for local development. Do not rely on local SQLite for durable Streamlit
+Cloud storage.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+
+ALLOWED_RECORD_TYPES = {
+    "properties",
+    "leases",
+    "rent_installments",
+    "rent_transactions",
+    "deposit_transactions",
+    "inventory_items",
+    "handovers",
+    "renewals",
+}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class LeaseAdminStore:
+    """Small storage adapter shared by local SQLite and Supabase backends."""
+
+    def __init__(
+        self,
+        supabase_url: str = "",
+        supabase_service_key: str = "",
+        sqlite_path: str | None = None,
+    ) -> None:
+        self.supabase = None
+        self.sqlite_path = Path(
+            sqlite_path or os.getenv("LEASE_DB_PATH", "lease_admin.db")
+        )
+
+        if bool(supabase_url) != bool(supabase_service_key):
+            raise RuntimeError(
+                "Cần cấu hình đồng thời SUPABASE_URL và SUPABASE_SERVICE_ROLE_KEY."
+            )
+
+        if supabase_url and supabase_service_key:
+            if supabase_service_key.startswith("sb_publishable_"):
+                raise RuntimeError(
+                    "Không dùng Supabase publishable/anon key cho kho quản trị. "
+                    "Hãy cấu hình secret key hoặc service_role key ở phía máy chủ."
+                )
+            try:
+                from supabase import create_client
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Thiếu thư viện supabase. Hãy cài requirements.txt mới nhất."
+                ) from exc
+            self.supabase = create_client(supabase_url.rstrip("/"), supabase_service_key)
+            self.backend_name = "Supabase"
+        else:
+            self.backend_name = "SQLite (local demo)"
+            self._initialize_sqlite()
+
+    @property
+    def is_cloud_persistent(self) -> bool:
+        return self.supabase is not None
+
+    def _connect(self) -> sqlite3.Connection:
+        self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(str(self.sqlite_path), timeout=20)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _initialize_sqlite(self) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS lease_admin_records (
+                    id TEXT PRIMARY KEY,
+                    record_type TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_lease_admin_type_updated
+                ON lease_admin_records(record_type, updated_at DESC)
+                """
+            )
+
+    @staticmethod
+    def _validate_record_type(record_type: str) -> None:
+        if record_type not in ALLOWED_RECORD_TYPES:
+            raise ValueError(f"Unsupported admin record type: {record_type}")
+
+    def list_records(self, record_type: str) -> list[dict[str, Any]]:
+        self._validate_record_type(record_type)
+        if self.supabase is not None:
+            try:
+                response = (
+                    self.supabase.table("lease_admin_records")
+                    .select("id,payload,created_at,updated_at")
+                    .eq("record_type", record_type)
+                    .order("updated_at", desc=True)
+                    .execute()
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    "Không thể đọc dữ liệu Supabase. Hãy kiểm tra migration "
+                    "supabase/migrations/001_landlord_admin.sql và service key."
+                ) from exc
+            rows = response.data or []
+            records = []
+            for row in rows:
+                payload = row.get("payload") or {}
+                if isinstance(payload, str):
+                    try:
+                        payload = json.loads(payload)
+                    except json.JSONDecodeError:
+                        payload = {}
+                if isinstance(payload, dict):
+                    payload.setdefault("id", row.get("id"))
+                    records.append(payload)
+            return records
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, payload
+                FROM lease_admin_records
+                WHERE record_type = ?
+                ORDER BY updated_at DESC
+                """,
+                (record_type,),
+            ).fetchall()
+        records = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(payload, dict):
+                payload.setdefault("id", row["id"])
+                records.append(payload)
+        return records
+
+    def save_record(self, record_type: str, record: dict[str, Any]) -> dict[str, Any]:
+        self._validate_record_type(record_type)
+        payload = dict(record)
+        record_id = str(payload.get("id") or "").strip()
+        if not record_id:
+            raise ValueError("Every admin record must have a non-empty id.")
+        payload["id"] = record_id
+        now = _utc_now()
+
+        if self.supabase is not None:
+            try:
+                self.supabase.table("lease_admin_records").upsert(
+                    {
+                        "id": record_id,
+                        "record_type": record_type,
+                        "payload": payload,
+                        "updated_at": now,
+                    },
+                    on_conflict="id",
+                ).execute()
+            except Exception as exc:
+                raise RuntimeError(
+                    "Không thể lưu dữ liệu Supabase. Hãy kiểm tra migration và quyền service key."
+                ) from exc
+            return payload
+
+        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO lease_admin_records (id, record_type, payload, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    record_type = excluded.record_type,
+                    payload = excluded.payload,
+                    updated_at = excluded.updated_at
+                """,
+                (record_id, record_type, serialized, now, now),
+            )
+        return payload
+
+    def delete_record(self, record_type: str, record_id: str) -> None:
+        self._validate_record_type(record_type)
+        if self.supabase is not None:
+            try:
+                (
+                    self.supabase.table("lease_admin_records")
+                    .delete()
+                    .eq("id", str(record_id))
+                    .eq("record_type", record_type)
+                    .execute()
+                )
+            except Exception as exc:
+                raise RuntimeError("Không thể xóa bản ghi khỏi Supabase.") from exc
+            return
+
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM lease_admin_records WHERE id = ? AND record_type = ?",
+                (str(record_id), record_type),
+            )
