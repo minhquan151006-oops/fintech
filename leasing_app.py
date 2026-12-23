@@ -1,7 +1,32 @@
+import hmac
+import os
+
 import streamlit as st
 from datetime import date
 
 from lease_contract import LeaseContract, build_contract, validate_lease_contract, calculate_rent_summary
+from lease_admin_store import LeaseAdminStore
+from landlord_admin import render_landlord_admin
+
+
+def get_secret(name: str) -> str:
+    """Read a secret from Streamlit Secrets first, then environment variables."""
+    try:
+        value = st.secrets.get(name, "")
+    except Exception:
+        value = ""
+    if value not in (None, ""):
+        return str(value).strip()
+    return str(os.getenv(name, "")).strip()
+
+
+@st.cache_resource(show_spinner=False)
+def get_landlord_store(supabase_url: str, service_key: str, sqlite_path: str):
+    return LeaseAdminStore(
+        supabase_url=supabase_url,
+        supabase_service_key=service_key,
+        sqlite_path=sqlite_path,
+    )
 
 
 st.set_page_config(
@@ -68,7 +93,9 @@ with st.sidebar:
     st.info("Draft · for legal review")
     st.caption("This tool creates a drafting document, not legal advice.")
 
-tab_builder, tab_preview = st.tabs(["Contract details", "Preview & download"])
+tab_builder, tab_preview, tab_admin = st.tabs(
+    ["Contract details", "Preview & download", "Landlord Admin"]
+)
 
 with tab_builder:
     st.subheader("1. Parties")
@@ -201,3 +228,64 @@ with tab_preview:
                 use_container_width=True,
             )
             st.code(document, language="markdown")
+
+
+
+with tab_admin:
+    st.subheader("Landlord administration")
+    st.caption("A password-protected workspace for properties, leases, rent, deposits, inventory, handovers and renewals.")
+
+    configured_password = get_secret("LANDLORD_ADMIN_PASSWORD") or get_secret("ADMIN_PASSWORD")
+    if not configured_password:
+        st.warning(
+            "Landlord Admin is locked until you configure LANDLORD_ADMIN_PASSWORD "
+            "in Streamlit Secrets or as an environment variable."
+        )
+        st.code('LANDLORD_ADMIN_PASSWORD = "choose-a-strong-password"', language="toml")
+    elif not st.session_state.get("landlord_admin_authenticated", False):
+        with st.form("landlord_admin_login_form"):
+            admin_password_input = st.text_input("Landlord administrator password", type="password")
+            admin_login = st.form_submit_button("Unlock Landlord Admin", type="primary")
+        if admin_login:
+            if hmac.compare_digest(admin_password_input, configured_password):
+                st.session_state["landlord_admin_authenticated"] = True
+                st.rerun()
+            st.error("Incorrect administrator password.")
+        st.caption("This initial admin workspace is designed for one landlord account. Multi-user landlord/tenant authentication is a later security milestone.")
+    else:
+        if st.button("Lock Landlord Admin", key="lock_landlord_admin"):
+            st.session_state["landlord_admin_authenticated"] = False
+            st.rerun()
+
+        supabase_url = get_secret("SUPABASE_URL")
+        supabase_service_key = (
+            get_secret("SUPABASE_SERVICE_ROLE_KEY")
+            or get_secret("SUPABASE_KEY")
+        )
+        has_public_supabase_key = bool(get_secret("SUPABASE_ANON_KEY"))
+        sqlite_path = get_secret("LEASE_DB_PATH") or "lease_admin.db"
+
+        if supabase_url and not supabase_service_key and has_public_supabase_key:
+            st.error(
+                "A public/anon Supabase key cannot be used by the landlord admin store. "
+                "Configure SUPABASE_SERVICE_ROLE_KEY as a server-side Streamlit Secret."
+            )
+        else:
+            try:
+                admin_store = get_landlord_store(
+                    supabase_url,
+                    supabase_service_key,
+                    sqlite_path,
+                )
+                if admin_store.is_cloud_persistent:
+                    st.success("Persistent cloud storage connected through Supabase.")
+                else:
+                    st.warning(
+                        "Local SQLite demo storage is active. This is suitable for local testing, "
+                        "but Streamlit Cloud files can be reset during redeploys. Configure Supabase "
+                        "and run supabase/migrations/001_landlord_admin.sql for durable cloud storage."
+                    )
+                render_landlord_admin(admin_store)
+            except Exception as exc:
+                st.error("Could not open the landlord data store.")
+                st.code(str(exc))
