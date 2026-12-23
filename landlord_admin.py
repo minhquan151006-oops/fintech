@@ -17,6 +17,8 @@ def _money(value) -> str:
 
 
 def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     return date.fromisoformat(str(value)[:10])
