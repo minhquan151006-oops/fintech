@@ -6,7 +6,9 @@ Cloud storage.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import base64
 import json
 import os
 from pathlib import Path
@@ -50,11 +52,7 @@ class LeaseAdminStore:
             )
 
         if supabase_url and supabase_service_key:
-            if supabase_service_key.startswith("sb_publishable_"):
-                raise RuntimeError(
-                    "Không dùng Supabase publishable/anon key cho kho quản trị. "
-                    "Hãy cấu hình secret key hoặc service_role key ở phía máy chủ."
-                )
+            self._validate_server_key(supabase_service_key)
             try:
                 from supabase import create_client
             except ImportError as exc:
@@ -71,6 +69,38 @@ class LeaseAdminStore:
     def is_cloud_persistent(self) -> bool:
         return self.supabase is not None
 
+    @staticmethod
+    def _validate_server_key(api_key: str) -> None:
+        """Reject publishable/anon keys; this server-side store needs elevated credentials."""
+        if api_key.startswith("sb_secret_"):
+            return
+        try:
+            parts = api_key.split(".")
+            if len(parts) < 2:
+                raise ValueError("not a JWT")
+            payload = parts[1] + "=" * (-len(parts[1]) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+            if claims.get("role") == "service_role":
+                return
+        except (ValueError, IndexError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+        raise RuntimeError(
+            "Supabase admin storage requires a server-side sb_secret_ key or legacy "
+            "service_role JWT. Do not use an anon/publishable key."
+        )
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _connect(self) -> sqlite3.Connection:
         self.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(str(self.sqlite_path), timeout=20)
@@ -78,7 +108,7 @@ class LeaseAdminStore:
         return connection
 
     def _initialize_sqlite(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS lease_admin_records (
@@ -132,7 +162,7 @@ class LeaseAdminStore:
                     records.append(payload)
             return records
 
-        with self._connect() as connection:
+        with self._connection() as connection:
             rows = connection.execute(
                 """
                 SELECT id, payload
@@ -180,7 +210,7 @@ class LeaseAdminStore:
             return payload
 
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO lease_admin_records (id, record_type, payload, created_at, updated_at)
@@ -209,7 +239,7 @@ class LeaseAdminStore:
                 raise RuntimeError("Không thể xóa bản ghi khỏi Supabase.") from exc
             return
 
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 "DELETE FROM lease_admin_records WHERE id = ? AND record_type = ?",
                 (str(record_id), record_type),
