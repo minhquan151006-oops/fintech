@@ -164,7 +164,7 @@ def build_contract(contract: LeaseContract) -> str:
 
     return f"""RESIDENTIAL LEASE AGREEMENT
 
-Contract digest (off-chain): {contract.document_hash()}
+Contract digest: (off-chain) {contract.document_hash()}
 
 This Residential Lease Agreement ("Agreement") is entered into by and between:
 
