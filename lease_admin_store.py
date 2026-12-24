@@ -152,7 +152,7 @@ class LeaseAdminStore:
         self._validate_record_type(record_type)
         if self.supabase is not None:
             try:
-                response = (
+                query = (
                     self.supabase.table("lease_admin_records")
                     .select("id,payload,created_at,updated_at")
                     .eq("record_type", record_type)
