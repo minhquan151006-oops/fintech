@@ -1,0 +1,11 @@
+[
+  {"type":"function","name":"registerLease","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"version","type":"uint32"},{"name":"saltedDocumentCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"anchorVersion","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"version","type":"uint32"},{"name":"saltedDocumentCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"confirmPartySignature","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"version","type":"uint32"},{"name":"role","type":"uint8"},{"name":"signatureEvidenceCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"recordTermination","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"terminationEvidenceCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"markExpired","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"markDisputed","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"disputeEvidenceCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"anchorPaymentReceipt","stateMutability":"nonpayable","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"periodCommitment","type":"bytes32"},{"name":"receiptCommitment","type":"bytes32"}],"outputs":[]},
+  {"type":"function","name":"getLease","stateMutability":"view","inputs":[{"name":"leaseId","type":"bytes32"}],"outputs":[{"name":"latestVersion","type":"uint32"},{"name":"status","type":"uint8"},{"name":"terminationEvidenceCommitment","type":"bytes32"},{"name":"exists","type":"bool"}]},
+  {"type":"function","name":"getVersion","stateMutability":"view","inputs":[{"name":"leaseId","type":"bytes32"},{"name":"version","type":"uint32"}],"outputs":[{"name":"documentCommitment","type":"bytes32"},{"name":"landlordSignatureEvidenceCommitment","type":"bytes32"},{"name":"tenantSignatureEvidenceCommitment","type":"bytes32"},{"name":"exists","type":"bool"}]}
+]
