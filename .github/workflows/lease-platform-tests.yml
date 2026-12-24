@@ -20,15 +20,45 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Install Unicode fonts for PDF tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-dejavu-core
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Compile application modules
+      - name: Compile Python modules
         run: |
           python -m py_compile app.py leasing_app.py lease_contract.py lease_admin_store.py landlord_admin.py
+          python -m py_compile document_versioning.py document_service.py document_storage.py
+          python -m py_compile supabase_auth.py chain_service.py signature_workflow.py
 
-      - name: Run unit tests
+      - name: Run Python tests
         run: |
-          python -m unittest -v test_lease_contract.py test_lease_admin_store.py
+          python -m unittest -v             test_lease_contract.py             test_lease_admin_store.py             test_document_versioning.py             test_document_service.py             test_signature_workflow.py
+
+  solidity-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Install Foundry test library
+        run: forge install foundry-rs/forge-std@v1.9.6 --no-commit
+
+      - name: Install OpenZeppelin Contracts
+        run: forge install OpenZeppelin/openzeppelin-contracts@v5.2.0 --no-commit
+
+      - name: Compile and test LeaseRegistry
+        run: forge test -vvv
