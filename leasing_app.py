@@ -1,5 +1,6 @@
 import hmac
 import os
+from uuid import uuid4
 
 import streamlit as st
 from datetime import date
@@ -7,6 +8,15 @@ from datetime import date
 from lease_contract import LeaseContract, build_contract, validate_lease_contract, calculate_rent_summary
 from lease_admin_store import LeaseAdminStore
 from landlord_admin import render_landlord_admin
+from supabase_auth import (
+    SupabaseAuthError,
+    restore_session,
+    sign_in_with_password,
+    sign_out,
+    sign_up_with_password,
+)
+from document_service import build_bilingual_docx, build_bilingual_pdf
+from document_versioning import create_document_version
 
 
 def get_secret(name: str) -> str:
@@ -18,15 +28,6 @@ def get_secret(name: str) -> str:
     if value not in (None, ""):
         return str(value).strip()
     return str(os.getenv(name, "")).strip()
-
-
-@st.cache_resource(show_spinner=False)
-def get_landlord_store(supabase_url: str, service_key: str, sqlite_path: str):
-    return LeaseAdminStore(
-        supabase_url=supabase_url,
-        supabase_service_key=service_key,
-        sqlite_path=sqlite_path,
-    )
 
 
 st.set_page_config(
@@ -195,9 +196,17 @@ with tab_builder:
             for error in errors:
                 st.error(error)
         else:
+            draft_id = st.session_state.get("lease_draft_id") or uuid4().hex
+            version_record = create_document_version(
+                lease_id=draft_id,
+                version=1,
+                payload=contract.payload(),
+            )
+            st.session_state["lease_draft_id"] = draft_id
             st.session_state["lease_contract"] = contract
             st.session_state["lease_document"] = build_contract(contract)
-            st.success("Contract draft generated.")
+            st.session_state["lease_version_record"] = version_record.to_record()
+            st.success("Contract draft generated and frozen as version 1.")
 
 with tab_preview:
     contract = st.session_state.get("lease_contract")
@@ -220,72 +229,177 @@ with tab_preview:
             m2.metric("Monthly rent", f"{summary['monthly_rent']:,.0f} VND")
             m3.metric("Estimated total", f"{summary['total_rent']:,.0f} VND")
 
-            st.download_button(
-                "Download lease agreement",
+            version_record = st.session_state.get("lease_version_record")
+            if version_record:
+                st.caption(
+                    f"Version {version_record['version']} · Salted commitment: "
+                    f"{version_record['commitment']}"
+                )
+            download_cols = st.columns(3)
+            download_cols[0].download_button(
+                "Download TXT",
                 data=document,
                 file_name="residential_lease_agreement.txt",
                 mime="text/plain",
                 use_container_width=True,
             )
+            try:
+                docx_bytes = build_bilingual_docx(contract, version_record)
+                download_cols[1].download_button(
+                    "Download bilingual DOCX",
+                    data=docx_bytes,
+                    file_name="lease_agreement_bilingual.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    use_container_width=True,
+                )
+            except Exception as exc:
+                download_cols[1].button("DOCX unavailable", disabled=True, use_container_width=True)
+                st.warning(f"DOCX export: {exc}")
+            try:
+                pdf_bytes = build_bilingual_pdf(contract, version_record)
+                download_cols[2].download_button(
+                    "Download bilingual PDF",
+                    data=pdf_bytes,
+                    file_name="lease_agreement_bilingual.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                )
+            except Exception as exc:
+                download_cols[2].button("PDF unavailable", disabled=True, use_container_width=True)
+                st.warning(f"PDF export: {exc}")
             st.code(document, language="markdown")
 
 
 
 with tab_admin:
     st.subheader("Landlord administration")
-    st.caption("A password-protected workspace for properties, leases, rent, deposits, inventory, handovers and renewals.")
+    st.caption("Manage your property portfolio, lease cash flows, deposits, inventory, handovers and renewals.")
 
-    configured_password = get_secret("LANDLORD_ADMIN_PASSWORD") or get_secret("ADMIN_PASSWORD")
-    if not configured_password:
-        st.warning(
-            "Landlord Admin is locked until you configure LANDLORD_ADMIN_PASSWORD "
-            "in Streamlit Secrets or as an environment variable."
-        )
-        st.code('LANDLORD_ADMIN_PASSWORD = "choose-a-strong-password"', language="toml")
-    elif not st.session_state.get("landlord_admin_authenticated", False):
-        with st.form("landlord_admin_login_form"):
-            admin_password_input = st.text_input("Landlord administrator password", type="password")
-            admin_login = st.form_submit_button("Unlock Landlord Admin", type="primary")
-        if admin_login:
-            if hmac.compare_digest(admin_password_input.encode("utf-8"), configured_password.encode("utf-8")):
-                st.session_state["landlord_admin_authenticated"] = True
-                st.rerun()
-            st.error("Incorrect administrator password.")
-        st.caption("This initial admin workspace is designed for one landlord account. Multi-user landlord/tenant authentication is a later security milestone.")
-    else:
-        if st.button("Lock Landlord Admin", key="lock_landlord_admin"):
-            st.session_state["landlord_admin_authenticated"] = False
-            st.rerun()
+    supabase_url = get_secret("SUPABASE_URL")
+    supabase_publishable_key = (
+        get_secret("SUPABASE_PUBLISHABLE_KEY")
+        or get_secret("SUPABASE_ANON_KEY")
+    )
+    sqlite_path = get_secret("LEASE_DB_PATH") or "lease_admin.db"
 
-        supabase_url = get_secret("SUPABASE_URL")
-        supabase_service_key = (
-            get_secret("SUPABASE_SERVICE_ROLE_KEY")
-            or get_secret("SUPABASE_KEY")
-        )
-        has_public_supabase_key = bool(get_secret("SUPABASE_ANON_KEY"))
-        sqlite_path = get_secret("LEASE_DB_PATH") or "lease_admin.db"
-
-        if supabase_url and not supabase_service_key and has_public_supabase_key:
-            st.error(
-                "A public/anon Supabase key cannot be used by the landlord admin store. "
-                "Configure SUPABASE_SERVICE_ROLE_KEY as a server-side Streamlit Secret."
-            )
-        else:
+    if supabase_url and supabase_publishable_key:
+        st.markdown("#### Landlord account")
+        if st.session_state.get("supabase_access_token") and st.session_state.get("supabase_refresh_token"):
             try:
-                admin_store = get_landlord_store(
+                auth_client, auth_user, refreshed_tokens = restore_session(
                     supabase_url,
-                    supabase_service_key,
-                    sqlite_path,
+                    supabase_publishable_key,
+                    st.session_state["supabase_access_token"],
+                    st.session_state["supabase_refresh_token"],
                 )
-                if admin_store.is_cloud_persistent:
-                    st.success("Persistent cloud storage connected through Supabase.")
-                else:
-                    st.warning(
-                        "Local SQLite demo storage is active. This is suitable for local testing, "
-                        "but Streamlit Cloud files can be reset during redeploys. Configure Supabase "
-                        "and run supabase/migrations/001_landlord_admin.sql for durable cloud storage."
-                    )
+                st.session_state["supabase_access_token"] = refreshed_tokens.get(
+                    "access_token", st.session_state["supabase_access_token"]
+                )
+                st.session_state["supabase_refresh_token"] = refreshed_tokens.get(
+                    "refresh_token", st.session_state["supabase_refresh_token"]
+                )
+                st.success(f"Signed in as {getattr(auth_user, 'email', 'landlord')}")
+                if st.button("Sign out", key="supabase_landlord_signout"):
+                    sign_out(auth_client)
+                    st.session_state.pop("supabase_access_token", None)
+                    st.session_state.pop("supabase_refresh_token", None)
+                    st.rerun()
+                admin_store = LeaseAdminStore(
+                    supabase_client=auth_client,
+                    owner_id=str(auth_user.id),
+                    sqlite_path=sqlite_path,
+                )
+                st.caption("Storage: Supabase · user-scoped database access protected by Row Level Security.")
+                render_landlord_admin(admin_store)
+            except SupabaseAuthError as exc:
+                st.session_state.pop("supabase_access_token", None)
+                st.session_state.pop("supabase_refresh_token", None)
+                st.warning(str(exc))
+                st.rerun()
+            except Exception as exc:
+                st.error("Could not open the authenticated landlord workspace.")
+                st.code(str(exc))
+        else:
+            login_tab, signup_tab = st.tabs(["Sign in", "Create account"])
+            with login_tab:
+                with st.form("supabase_landlord_login_form"):
+                    email = st.text_input("Email address", key="landlord_login_email")
+                    password = st.text_input("Password", type="password", key="landlord_login_password")
+                    login_submit = st.form_submit_button("Sign in", type="primary")
+                if login_submit:
+                    try:
+                        auth_client, auth_user, tokens = sign_in_with_password(
+                            supabase_url, supabase_publishable_key, email, password
+                        )
+                        st.session_state["supabase_access_token"] = tokens["access_token"]
+                        st.session_state["supabase_refresh_token"] = tokens["refresh_token"]
+                        st.rerun()
+                    except SupabaseAuthError as exc:
+                        st.error(str(exc))
+            with signup_tab:
+                with st.form("supabase_landlord_signup_form"):
+                    new_email = st.text_input("Email address", key="landlord_signup_email")
+                    new_password = st.text_input("Password (at least 8 characters)", type="password", key="landlord_signup_password")
+                    confirm_password = st.text_input("Confirm password", type="password", key="landlord_signup_confirm")
+                    signup_submit = st.form_submit_button("Create landlord account")
+                if signup_submit:
+                    if new_password != confirm_password:
+                        st.error("Passwords do not match.")
+                    elif len(new_password) < 8:
+                        st.error("Use a password with at least 8 characters.")
+                    else:
+                        try:
+                            auth_client, auth_user, tokens, signed_in = sign_up_with_password(
+                                supabase_url, supabase_publishable_key, new_email, new_password
+                            )
+                            if signed_in:
+                                st.session_state["supabase_access_token"] = tokens["access_token"]
+                                st.session_state["supabase_refresh_token"] = tokens["refresh_token"]
+                                st.success("Account created.")
+                                st.rerun()
+                            else:
+                                st.success("Account created. Check your email to confirm the address, then sign in.")
+                        except SupabaseAuthError as exc:
+                            st.error(str(exc))
+        st.caption(
+            "Each authenticated account can access only its own landlord records. "
+            "Run migration 20261224110000_auth_storage_versions.sql before using this mode."
+        )
+    elif supabase_url or supabase_publishable_key:
+        st.error(
+            "To enable Supabase Auth, configure both SUPABASE_URL and "
+            "SUPABASE_PUBLISHABLE_KEY (or the legacy SUPABASE_ANON_KEY)."
+        )
+    else:
+        configured_password = get_secret("LANDLORD_ADMIN_PASSWORD") or get_secret("ADMIN_PASSWORD")
+        if not configured_password:
+            st.warning(
+                "Local Admin is locked. Configure LANDLORD_ADMIN_PASSWORD in Streamlit Secrets."
+            )
+            st.code('LANDLORD_ADMIN_PASSWORD = "choose-a-strong-password"', language="toml")
+        elif not st.session_state.get("landlord_admin_authenticated", False):
+            with st.form("landlord_admin_login_form"):
+                admin_password_input = st.text_input("Landlord administrator password", type="password")
+                admin_login = st.form_submit_button("Unlock local demo Admin", type="primary")
+            if admin_login:
+                if hmac.compare_digest(
+                    admin_password_input.encode("utf-8"),
+                    configured_password.encode("utf-8"),
+                ):
+                    st.session_state["landlord_admin_authenticated"] = True
+                    st.rerun()
+                st.error("Incorrect administrator password.")
+        else:
+            if st.button("Lock local demo Admin", key="lock_landlord_admin"):
+                st.session_state["landlord_admin_authenticated"] = False
+                st.rerun()
+            try:
+                admin_store = LeaseAdminStore(sqlite_path=sqlite_path)
+                st.warning(
+                    "Local SQLite demo storage is active. Streamlit Cloud can reset local files "
+                    "during redeploys. Configure Supabase Auth for persistent user-scoped records."
+                )
                 render_landlord_admin(admin_store)
             except Exception as exc:
-                st.error("Could not open the landlord data store.")
+                st.error("Could not open the local landlord data store.")
                 st.code(str(exc))
