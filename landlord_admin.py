@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+from decimal import Decimal, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
@@ -64,7 +65,7 @@ def build_rent_schedule(lease: dict) -> list[dict]:
         period_start = max(start, date(year, month, 1))
         period_end = min(end, date(year, month, days_in_month))
         occupied_days = (period_end - period_start).days + 1
-        amount_due = int(round(monthly_rent * occupied_days / days_in_month))
+        amount_due = int((Decimal(monthly_rent) * Decimal(occupied_days) / Decimal(days_in_month)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
         due_date = date(year, month, payment_day)
         if due_date < period_start or due_date > period_end:
             due_date = period_start
