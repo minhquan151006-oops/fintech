@@ -251,7 +251,7 @@ class LeaseAdminStore:
         self._validate_record_type(record_type)
         if self.supabase is not None:
             try:
-                (
+                query = (
                     self.supabase.table("lease_admin_records")
                     .delete()
                     .eq("id", str(record_id))
