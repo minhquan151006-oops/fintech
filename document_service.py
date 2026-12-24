@@ -261,7 +261,7 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
         return Paragraph(escape(str(value or "—")).replace("\n", "<br/>"), style)
 
     story = [
-        para("RESIDENTIAL LEASE AGREEMENT<br/>HỢP ĐỒNG THUÊ NHÀ Ở", title_style),
+        para("RESIDENTIAL LEASE AGREEMENT\nHỢP ĐỒNG THUÊ NHÀ Ở", title_style),
         para("VIETNAMESE – ENGLISH BILINGUAL DRAFT · DỰ THẢO SONG NGỮ", sub_style),
     ]
     if document_version:
@@ -304,8 +304,8 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
         body_style,
     ))
     signature_data = [[
-        para("LANDLORD / BÊN CHO THUÊ<br/><br/><br/>Signature / Chữ ký: ____________________<br/>Date / Ngày: ____________________", body_style),
-        para("TENANT / BÊN THUÊ<br/><br/><br/>Signature / Chữ ký: ____________________<br/>Date / Ngày: ____________________", body_style),
+        para("LANDLORD / BÊN CHO THUÊ\n\n\nSignature / Chữ ký: ____________________\nDate / Ngày: ____________________", body_style),
+        para("TENANT / BÊN THUÊ\n\n\nSignature / Chữ ký: ____________________\nDate / Ngày: ____________________", body_style),
     ]]
     signature_table = Table(signature_data, colWidths=[93*mm, 93*mm], rowHeights=[37*mm])
     signature_table.setStyle(TableStyle([
