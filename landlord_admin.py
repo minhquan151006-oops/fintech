@@ -7,6 +7,18 @@ from uuid import uuid4
 
 import streamlit as st
 
+from chain_service import (
+    ChainConfigurationError,
+    ChainTransactionError,
+    LeaseChainClient,
+    explorer_address_url,
+)
+from signature_workflow import (
+    SignatureWorkflowError,
+    activate_version_after_signatures,
+    create_signature_request,
+)
+
 
 def _id() -> str:
     return uuid4().hex
@@ -111,6 +123,8 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
         return
 
     digest = contract.document_hash()
+    version_record = st.session_state.get("lease_version_record") or {}
+    lease_id = str(version_record.get("lease_id") or st.session_state.get("lease_draft_id") or _id())
     if any(x.get("contract_digest") == digest for x in leases):
         st.success("This exact contract draft is already in your landlord register.")
         return
@@ -143,7 +157,7 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
             store.save_record("properties", matching_property)
 
         lease = {
-            "id": _id(),
+            "id": lease_id,
             "property_id": matching_property["id"],
             "landlord_name": contract.landlord_name,
             "tenant_name": contract.tenant_name,
@@ -164,7 +178,18 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
         store.save_record("leases", lease)
         for installment in build_rent_schedule(lease):
             store.save_record("rent_installments", installment)
-        st.success("Draft imported, property linked and rent schedule created.")
+
+        version_record = dict(version_record)
+        version_record.update({
+            "id": f"{lease_id}:v1",
+            "lease_id": lease_id,
+            "version": int(version_record.get("version", 1)),
+            "payload": contract.payload(),
+            "status": "Frozen draft",
+            "created_at": version_record.get("created_at") or datetime.now().isoformat(timespec="seconds"),
+        })
+        store.save_record("lease_versions", version_record)
+        st.success("Draft imported, property linked, rent schedule and immutable version record created.")
         st.rerun()
 
 
@@ -188,8 +213,15 @@ def render_landlord_admin(store) -> None:
     st.caption("Manage properties, lease cash flows, deposits, handovers and renewals from one place.")
     _import_generated_contract(store, properties, leases)
 
-    overview, property_tab, finance_tab, inventory_tab, renewal_tab = st.tabs(
-        ["Overview", "Properties & leases", "Rent & deposits", "Inventory & handover", "Renewals & reports"]
+    overview, property_tab, finance_tab, inventory_tab, renewal_tab, blockchain_tab = st.tabs(
+        [
+            "Overview",
+            "Properties & leases",
+            "Rent & deposits",
+            "Inventory & handover",
+            "Renewals & reports",
+            "Blockchain & signatures",
+        ]
     )
 
     with overview:
@@ -758,3 +790,223 @@ def render_landlord_admin(store) -> None:
             "This summary is based on recorded installments and payment entries. "
             "It is an operational report, not an accounting or tax statement."
         )
+
+
+    with blockchain_tab:
+        st.markdown("#### Sepolia contract registry")
+        st.caption(
+            "Anchor salted document commitments and verify immutable lease versions. "
+            "The blockchain receives opaque IDs and hashes only — never names, addresses, rent or documents."
+        )
+        try:
+            chain = LeaseChainClient.from_secrets(require_signer=False)
+            network_status = chain.status()
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Network", network_status["network"])
+            c2.metric("Chain ID", network_status["chain_id"])
+            c3.metric("Latest block", f"{network_status['latest_block']:,}")
+            st.markdown(
+                f"Registry: [{network_status['registry_address']}]({network_status['explorer_url']})"
+            )
+        except ChainConfigurationError as exc:
+            chain = None
+            st.info(
+                "Blockchain connection is not configured yet. Add SEPOLIA_RPC_URL and "
+                "LEASE_REGISTRY_ADDRESS after deploying contracts/src/LeaseRegistry.sol."
+            )
+            st.caption(str(exc))
+
+        lease_version_records = store.list_records("lease_versions")
+        if not leases or not lease_version_records:
+            st.info("Import a generated lease draft to create its first immutable document version.")
+        else:
+            version_map = {}
+            for version_record in lease_version_records:
+                if version_record.get("lease_id") in leases_by_id:
+                    version_map.setdefault(version_record["lease_id"], []).append(version_record)
+            available_lease_ids = [lease_id for lease_id in version_map if lease_id in leases_by_id]
+            if not available_lease_ids:
+                st.info("No imported lease versions are available for blockchain anchoring.")
+            else:
+                selected_chain_lease = st.selectbox(
+                    "Lease to verify",
+                    options=available_lease_ids,
+                    format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
+                    key="chain_selected_lease",
+                )
+                selected_versions = sorted(
+                    version_map[selected_chain_lease],
+                    key=lambda item: int(item.get("version", 0)),
+                )
+                selected_version_number = st.selectbox(
+                    "Frozen version",
+                    options=[int(item.get("version", 1)) for item in selected_versions],
+                    key="chain_selected_version",
+                )
+                selected_version_record = next(
+                    item for item in selected_versions
+                    if int(item.get("version", 1)) == selected_version_number
+                )
+                commitment = str(selected_version_record.get("commitment", "")).removeprefix("0x")
+                st.code(f"SHA-256 salted commitment: {commitment}")
+
+                if chain:
+                    try:
+                        chain_lease = chain.get_lease(selected_chain_lease)
+                        chain_version = chain.get_version(selected_chain_lease, selected_version_number)
+                        if chain_version.get("exists"):
+                            onchain_commitment = str(chain_version["document_commitment"]).removeprefix("0x").lower()
+                            if onchain_commitment == commitment.lower():
+                                st.success(
+                                    f"Version {selected_version_number} commitment matches the Sepolia registry."
+                                )
+                            else:
+                                st.error("On-chain commitment does not match the stored document version.")
+                            if chain_lease.get("exists"):
+                                st.caption(
+                                    f"On-chain status: {chain_lease['status']} · "
+                                    f"Latest version: {chain_lease['latest_version']}"
+                                )
+                        else:
+                            st.info("This version has not been anchored on Sepolia yet.")
+                    except Exception as exc:
+                        st.warning(f"Could not read the registry record: {exc}")
+
+                    if st.button(
+                        "Anchor / register this version on Sepolia",
+                        type="primary",
+                        key="anchor_selected_lease_version",
+                    ):
+                        try:
+                            signer_chain = LeaseChainClient.from_secrets(require_signer=True)
+                            current = signer_chain.get_lease(selected_chain_lease)
+                            already = signer_chain.get_version(
+                                selected_chain_lease, selected_version_number
+                            )
+                            if already.get("exists"):
+                                existing_hash = str(already["document_commitment"]).removeprefix("0x").lower()
+                                if existing_hash != commitment.lower():
+                                    raise SignatureWorkflowError(
+                                        "A different commitment is already registered for this version."
+                                    )
+                                st.success("This exact version is already anchored.")
+                            else:
+                                if not current.get("exists") and selected_version_number != 1:
+                                    raise SignatureWorkflowError("A lease must anchor version 1 first.")
+                                if current.get("exists") and selected_version_number != current["latest_version"] + 1:
+                                    raise SignatureWorkflowError("Only the next sequential version can be anchored.")
+                                receipt = signer_chain.register_version(
+                                    selected_chain_lease,
+                                    selected_version_number,
+                                    commitment,
+                                )
+                                store.save_record("blockchain_anchors", {
+                                    "id": f"{selected_chain_lease}:{selected_version_number}:anchored",
+                                    "lease_id": selected_chain_lease,
+                                    "version": selected_version_number,
+                                    "document_commitment": commitment,
+                                    "network": "Ethereum Sepolia",
+                                    "chain_id": 11155111,
+                                    "registry_address": signer_chain.registry_address,
+                                    "transaction_hash": receipt["transaction_hash"],
+                                    "block_number": receipt["block_number"],
+                                    "explorer_url": receipt["explorer_url"],
+                                    "status": "Anchored",
+                                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                                })
+                                st.success("Version anchored on Sepolia.")
+                                st.markdown(f"[View transaction]({receipt['explorer_url']})")
+                                st.rerun()
+                        except (ChainConfigurationError, ChainTransactionError, SignatureWorkflowError, ValueError) as exc:
+                            st.error(str(exc))
+                        except Exception as exc:
+                            st.error("Could not submit the Sepolia transaction.")
+                            st.code(str(exc))
+
+                st.divider()
+                st.markdown("#### Two-party signing workflow")
+                st.caption(
+                    "This creates signing intents only. A real provider adapter must deliver and verify "
+                    "the electronic-signature event before the workflow records a signature as verified."
+                )
+                request_columns = st.columns(2)
+                with request_columns[0]:
+                    with st.form("create_lease_signature_request"):
+                        signer_role = st.selectbox("Signer role", ["Landlord", "Tenant"])
+                        signer_email = st.text_input("Signer email")
+                        provider_name = st.selectbox(
+                            "Signature provider",
+                            ["Not connected", "DocuSign", "Dropbox Sign", "DocuSeal", "Other"],
+                        )
+                        create_request = st.form_submit_button("Create signing intent")
+                    if create_request:
+                        try:
+                            request = create_signature_request(
+                                store,
+                                selected_chain_lease,
+                                selected_version_number,
+                                signer_role.lower(),
+                                signer_email,
+                                provider_name,
+                            )
+                            st.success(f"Signing intent recorded: {request['id'][:12]}")
+                            st.rerun()
+                        except (SignatureWorkflowError, ValueError) as exc:
+                            st.error(str(exc))
+
+                requests = [
+                    item for item in store.list_records("signature_requests")
+                    if item.get("lease_id") == selected_chain_lease
+                    and int(item.get("version", 0)) == selected_version_number
+                ]
+                with request_columns[1]:
+                    st.markdown("**Signing requests**")
+                    _display_table([{
+                        "Role": item.get("party_role"),
+                        "Email": item.get("signer_email"),
+                        "Provider": item.get("provider"),
+                        "Status": item.get("status"),
+                    } for item in requests], "No signing intents have been created for this version.")
+
+                signature_events = [
+                    item for item in store.list_records("signature_events")
+                    if item.get("lease_id") == selected_chain_lease
+                    and int(item.get("version", 0)) == selected_version_number
+                ]
+                st.markdown("**Provider-verified signature events**")
+                _display_table([{
+                    "Role": item.get("party_role"),
+                    "Provider": item.get("provider"),
+                    "Signed at": item.get("signed_at"),
+                    "Evidence commitment": str(item.get("signature_evidence_commitment", ""))[:18] + "...",
+                    "Status": item.get("status"),
+                } for item in signature_events], "No verified provider events are recorded.")
+                verified_roles = {item.get("party_role") for item in signature_events if item.get("status") == "Provider verified"}
+                if chain and verified_roles == {"landlord", "tenant"}:
+                    if st.button(
+                        "Confirm both verified signatures and activate on-chain",
+                        type="primary",
+                        key="activate_lease_on_chain",
+                    ):
+                        try:
+                            signer_chain = LeaseChainClient.from_secrets(require_signer=True)
+                            activation = activate_version_after_signatures(
+                                store,
+                                signer_chain,
+                                selected_chain_lease,
+                                selected_version_number,
+                            )
+                            st.success("Both verified signatures are recorded. The lease is Active on Sepolia.")
+                            st.json(activation)
+                            st.rerun()
+                        except (ChainConfigurationError, ChainTransactionError, SignatureWorkflowError, ValueError) as exc:
+                            st.error(str(exc))
+                        except Exception as exc:
+                            st.error("Could not complete on-chain activation.")
+                            st.code(str(exc))
+
+                st.info(
+                    "Provider connection is not yet enabled. Do not mark a typed name or checkbox as a "
+                    "verified e-signature. The provider webhook must validate its own signature and bind "
+                    "the signed artifact to the exact document commitment before calling the verification service."
+                )
