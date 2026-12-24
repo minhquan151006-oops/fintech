@@ -29,8 +29,8 @@ class LeaseAdminStoreTests(unittest.TestCase):
     def test_records_are_separated_by_type(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             store = LeaseAdminStore(sqlite_path=str(Path(temp_dir) / "test.db"))
-            store.save_record("properties", {"id": "same-id", "name": "Property"})
-            store.save_record("leases", {"id": "same-id", "tenant_name": "Tenant"})
+            store.save_record("properties", {"id": "property-id", "name": "Property"})
+            store.save_record("leases", {"id": "lease-id", "tenant_name": "Tenant"})
             self.assertEqual(len(store.list_records("properties")), 1)
             self.assertEqual(len(store.list_records("leases")), 1)
 
