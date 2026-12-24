@@ -21,6 +21,7 @@ from signature_workflow import (
 )
 from document_service import build_bilingual_docx, build_bilingual_pdf
 from document_storage import upload_private_file
+from document_storage import create_private_download_url
 
 
 def _id() -> str:
@@ -1058,6 +1059,32 @@ def render_landlord_admin(store) -> None:
                         except Exception as exc:
                             st.error("Could not complete on-chain activation.")
                             st.code(str(exc))
+
+                st.markdown("#### Private document copies")
+                artifacts = [
+                    item for item in store.list_records("document_artifacts")
+                    if item.get("lease_id") == selected_chain_lease
+                    and int(item.get("version", 0)) == selected_version_number
+                ]
+                if artifacts and getattr(store, "is_cloud_persistent", False):
+                    for artifact in artifacts:
+                        try:
+                            signed_url = create_private_download_url(
+                                store.supabase,
+                                artifact.get("bucket", "lease-documents"),
+                                artifact["storage_path"],
+                                expires_in=300,
+                            )
+                            st.link_button(
+                                f"Download private {artifact.get('format', 'document')}",
+                                signed_url,
+                            )
+                        except Exception as exc:
+                            st.warning(f"Could not create a private download link: {exc}")
+                elif artifacts:
+                    st.caption("Private cloud documents are available only in authenticated Supabase mode.")
+                else:
+                    st.caption("No private cloud document copies are saved for this version.")
 
                 st.info(
                     "Provider connection is not yet enabled. Do not mark a typed name or checkbox as a "
