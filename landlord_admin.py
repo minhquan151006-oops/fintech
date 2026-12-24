@@ -18,6 +18,8 @@ from signature_workflow import (
     activate_version_after_signatures,
     create_signature_request,
 )
+from document_service import build_bilingual_docx, build_bilingual_pdf
+from document_storage import upload_private_file
 
 
 def _id() -> str:
@@ -189,6 +191,57 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
             "created_at": version_record.get("created_at") or datetime.now().isoformat(timespec="seconds"),
         })
         store.save_record("lease_versions", version_record)
+
+        if getattr(store, "is_cloud_persistent", False) and getattr(store, "owner_id", None):
+            try:
+                docx_bytes = build_bilingual_docx(contract, version_record)
+                docx_path = upload_private_file(
+                    store.supabase,
+                    store.owner_id,
+                    "lease-documents",
+                    lease_id,
+                    "v1",
+                    "lease-agreement-bilingual.docx",
+                    docx_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+                store.save_record("document_artifacts", {
+                    "id": f"{lease_id}:v1:docx",
+                    "lease_id": lease_id,
+                    "version": 1,
+                    "format": "DOCX",
+                    "bucket": "lease-documents",
+                    "storage_path": docx_path,
+                    "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "status": "Private cloud copy",
+                })
+                try:
+                    pdf_bytes = build_bilingual_pdf(contract, version_record)
+                    pdf_path = upload_private_file(
+                        store.supabase,
+                        store.owner_id,
+                        "lease-documents",
+                        lease_id,
+                        "v1",
+                        "lease-agreement-bilingual.pdf",
+                        pdf_bytes,
+                        "application/pdf",
+                    )
+                    store.save_record("document_artifacts", {
+                        "id": f"{lease_id}:v1:pdf",
+                        "lease_id": lease_id,
+                        "version": 1,
+                        "format": "PDF",
+                        "bucket": "lease-documents",
+                        "storage_path": pdf_path,
+                        "content_type": "application/pdf",
+                        "status": "Private cloud copy",
+                    })
+                except Exception as pdf_exc:
+                    st.warning(f"DOCX was saved privately; PDF cloud copy was not created: {pdf_exc}")
+            except Exception as storage_exc:
+                st.warning(f"Lease record was created, but private document upload failed: {storage_exc}")
+
         st.success("Draft imported, property linked, rent schedule and immutable version record created.")
         st.rerun()
 
