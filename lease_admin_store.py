@@ -25,6 +25,11 @@ ALLOWED_RECORD_TYPES = {
     "inventory_items",
     "handovers",
     "renewals",
+    "lease_versions",
+    "document_artifacts",
+    "signature_requests",
+    "signature_events",
+    "blockchain_anchors",
 }
 
 
@@ -40,11 +45,22 @@ class LeaseAdminStore:
         supabase_url: str = "",
         supabase_service_key: str = "",
         sqlite_path: str | None = None,
+        *,
+        supabase_client=None,
+        owner_id: str | None = None,
     ) -> None:
         self.supabase = None
+        self.owner_id = str(owner_id) if owner_id else None
         self.sqlite_path = Path(
             sqlite_path or os.getenv("LEASE_DB_PATH", "lease_admin.db")
         )
+
+        if supabase_client is not None:
+            if not self.owner_id:
+                raise RuntimeError("An authenticated Supabase user ID is required for user-scoped storage.")
+            self.supabase = supabase_client
+            self.backend_name = "Supabase (authenticated + RLS)"
+            return
 
         if bool(supabase_url) != bool(supabase_service_key):
             raise RuntimeError(
@@ -141,12 +157,14 @@ class LeaseAdminStore:
                     .select("id,payload,created_at,updated_at")
                     .eq("record_type", record_type)
                     .order("updated_at", desc=True)
-                    .execute()
                 )
+                if self.owner_id:
+                    query = query.eq("owner_id", self.owner_id)
+                response = query.execute()
             except Exception as exc:
                 raise RuntimeError(
                     "Không thể đọc dữ liệu Supabase. Hãy kiểm tra migration "
-                    "supabase/migrations/001_landlord_admin.sql và service key."
+                    "Supabase migrations 001/002, Auth session and RLS policies."
                 ) from exc
             rows = response.data or []
             records = []
@@ -194,18 +212,23 @@ class LeaseAdminStore:
 
         if self.supabase is not None:
             try:
+                row = {
+                    "id": record_id,
+                    "record_type": record_type,
+                    "payload": payload,
+                    "updated_at": now,
+                }
+                if self.owner_id:
+                    row["owner_id"] = self.owner_id
+                    payload["owner_id"] = self.owner_id
+                    row["payload"] = payload
                 self.supabase.table("lease_admin_records").upsert(
-                    {
-                        "id": record_id,
-                        "record_type": record_type,
-                        "payload": payload,
-                        "updated_at": now,
-                    },
+                    row,
                     on_conflict="id",
                 ).execute()
             except Exception as exc:
                 raise RuntimeError(
-                    "Không thể lưu dữ liệu Supabase. Hãy kiểm tra migration và quyền service key."
+                    "Không thể lưu dữ liệu Supabase. Kiểm tra migration 002, đăng nhập và RLS."
                 ) from exc
             return payload
 
@@ -233,8 +256,10 @@ class LeaseAdminStore:
                     .delete()
                     .eq("id", str(record_id))
                     .eq("record_type", record_type)
-                    .execute()
                 )
+                if self.owner_id:
+                    query = query.eq("owner_id", self.owner_id)
+                query.execute()
             except Exception as exc:
                 raise RuntimeError("Không thể xóa bản ghi khỏi Supabase.") from exc
             return
