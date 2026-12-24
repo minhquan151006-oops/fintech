@@ -558,3 +558,52 @@ The first working vertical slice should:
 Once this vertical slice works, connect Supabase persistence and the two-party signature workflow. That establishes the hybrid architecture before the rest of the leasing features are layered on.
 
 **Definition of done for the first milestone:** the existing app can generate a draft, anchor a privacy-preserving commitment to Sepolia, retrieve and verify that commitment, and preserve an immutable version history without exposing any personal data on-chain.
+
+
+---
+
+## 15. Implementation status — December 24, 2026
+
+This section records what has been added to the feature branch. A committed component is not the same as a live production integration; external credentials and hosted environment setup are called out explicitly.
+
+### Implemented in the repository
+
+| Area | Added components | Status |
+|---|---|---|
+| Phase 0 — contract correctness | Stronger validation, calendar-day partial-month proration, VND half-up rounding | Implemented and unit-tested |
+| Phase 0 — immutable versions | Canonical JSON, random 32-byte salt, SHA-256 salted commitment, verification function | Implemented and unit-tested |
+| Phase 1 — Solidity | `LeaseRegistry.sol`, role-based access, sequential versions, two-role activation, lifecycle events and payment receipt commitments | Implemented; Foundry test job passed in GitHub Actions |
+| Phase 1 — Python chain adapter | Sepolia-only Web3.py client, read status, get versions, anchor versions and confirm roles | Implemented; no live registry deployment yet |
+| Phase 2 — bilingual documents | TXT, bilingual DOCX and bilingual PDF | Implemented; document-generation CI tests passed in an earlier run |
+| Phase 2 — Supabase Auth | Email/password sign-up, sign-in, session restoration and sign-out | Implemented in app; requires project credentials and Auth configuration |
+| Phase 2 — storage/RLS | Owner-scoped record policies and private buckets for documents and evidence | Migration committed; not yet applied to a live Supabase project |
+| Phase 3 — signature workflow | Signing intents, webhook HMAC verification helpers, same-version/two-party checks and on-chain activation service | Provider-neutral workflow scaffolded; no provider API/webhook is configured yet |
+| Admin integration | Blockchain & signatures tab, commitment comparison, transaction links and private document downloads | Implemented in app code; live Sepolia/Supabase test still pending |
+
+### New important repository files
+
+- `document_versioning.py`
+- `document_service.py`
+- `document_storage.py`
+- `supabase_auth.py`
+- `chain_service.py`
+- `signature_workflow.py`
+- `contracts/src/LeaseRegistry.sol`
+- `contracts/test/LeaseRegistry.t.sol`
+- `contracts/script/DeploySepolia.s.sol`
+- `contracts/abi/LeaseRegistry.json`
+- `supabase/migrations/20261224110000_auth_storage_versions.sql`
+- `test_document_versioning.py`
+- `test_document_service.py`
+- `test_signature_workflow.py`
+
+### External steps still required
+
+1. Run Supabase migrations 001 and 002 in order, configure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, and enable/confirm email authentication. Backfill existing owner_id values only if all legacy rows belong to the same landlord.
+2. Deploy the registry to Sepolia with a disposable test wallet, then configure `SEPOLIA_RPC_URL`, `LEASE_CHAIN_ID=11155111`, `LEASE_REGISTRY_ADDRESS` and a separate test-only `LEASE_REGISTRAR_PRIVATE_KEY`.
+3. Select and configure an electronic-signature provider. Implement its actual API create/send flow and signature-verified webhook adapter before treating signatures as provider-verified.
+4. Run the complete current GitHub Actions workflow and live smoke tests. Do not treat pending or failed CI runs as successful.
+
+### Important distinction
+
+The current code is a testnet-oriented prototype. It does not hold rent or deposits, does not deploy to mainnet, does not settle bank transfers, does not prove civil identity from a wallet address, and does not decide legal disputes. Contract wording, bilingual translations, privacy practices and signature-provider suitability need qualified review before real use.
