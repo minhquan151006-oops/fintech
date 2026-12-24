@@ -6,7 +6,6 @@ import {LeaseRegistry} from "../src/LeaseRegistry.sol";
 
 contract LeaseRegistryTest is Test {
     LeaseRegistry private registry;
-    address private registrar = address(this);
     address private outsider = address(0xBEEF);
     bytes32 private leaseId = keccak256("opaque-random-lease-reference");
     bytes32 private documentCommitment = keccak256("salted-document-commitment");
@@ -89,7 +88,8 @@ contract LeaseRegistryTest is Test {
         assertEq(latest, 2);
         assertEq(uint8(status), uint8(LeaseRegistry.LeaseStatus.PendingSignatures));
 
-        (bytes32 oldCommitment,,,,) = _getVersionFiveValues(leaseId, 1);
+        (bytes32 oldCommitment,,, bool oldExists) = registry.getVersion(leaseId, 1);
+        assertTrue(oldExists);
         assertEq(oldCommitment, documentCommitment);
         (bytes32 versionTwoCommitment,,, bool exists) = registry.getVersion(leaseId, 2);
         assertTrue(exists);
@@ -130,12 +130,4 @@ contract LeaseRegistryTest is Test {
         registry.anchorPaymentReceipt(leaseId, periodCommitment, receiptCommitment);
     }
 
-    function _getVersionFiveValues(bytes32 id, uint32 version)
-        private
-        view
-        returns (bytes32, bytes32, bytes32, bool, bool)
-    {
-        (bytes32 a, bytes32 b, bytes32 c, bool d) = registry.getVersion(id, version);
-        return (a, b, c, d, true);
-    }
 }
