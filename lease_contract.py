@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 import json
@@ -96,9 +96,7 @@ class LeaseContract:
             else:
                 next_month = date(year, month + 1, 1)
             month_start = date(year, month, 1)
-            month_end = date(next_month.year, next_month.month, 1).fromordinal(
-                date(next_month.year, next_month.month, 1).toordinal() - 1
-            )
+            month_end = date(next_month.year, next_month.month, 1) - timedelta(days=1)
             period_start = max(self.start_date, month_start)
             period_end = min(self.end_date, month_end)
             occupied_days = (period_end - period_start).days + 1
@@ -129,8 +127,8 @@ class LeaseContract:
         data["start_date"] = self.start_date.isoformat()
         data["end_date"] = self.end_date.isoformat()
         # Money is canonicalized as integer VND values for reproducible hashes.
-        data["monthly_rent"] = int(Decimal(str(self.monthly_rent)).quantize(Decimal("1")))
-        data["security_deposit"] = int(Decimal(str(self.security_deposit)).quantize(Decimal("1")))
+        data["monthly_rent"] = int(Decimal(str(self.monthly_rent)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        data["security_deposit"] = int(Decimal(str(self.security_deposit)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         return data
 
     def canonical_bytes(self) -> bytes:
