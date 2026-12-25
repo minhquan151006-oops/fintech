@@ -98,7 +98,21 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_..."
 
 Use the publishable key for the authenticated application client. Routine landlord operations use the current user's JWT and RLS. Do not put a service-role or secret key in the app's normal Auth path. Do not commit credentials to GitHub.
 
-If email confirmations are enabled in Supabase Auth, users must confirm their email before signing in. Configure the Auth email provider and redirect settings in Supabase.
+If email confirmations are enabled in Supabase Auth, users must confirm their email before signing in.
+
+The app sends an explicit email confirmation redirect:
+- By default, it detects the current Streamlit browser URL using `st.context.url`.
+- You can override this by adding the optional Streamlit Secret `APP_BASE_URL` with the public app URL, for example:
+  ```toml
+  APP_BASE_URL = "https://YOUR-APP-NAME.streamlit.app/"
+  ```
+
+In Supabase Dashboard, open **Authentication → URL Configuration**:
+- Set **Site URL** to your public Streamlit app URL (not `http://localhost:3000`).
+- Add the exact public Streamlit app URL to **Redirect URLs**. For a root-level Streamlit app, an entry such as `https://YOUR-APP-NAME.streamlit.app/**` can cover its paths.
+- For local development, separately allow `http://localhost:8501/**`.
+
+If you use a custom confirmation email template, make sure its confirmation link uses `{{ .ConfirmationURL }}`; if it manually builds a redirect path, use `{{ .RedirectTo }}` rather than hard-coding `{{ .SiteURL }}`. After changing the redirect configuration, resend the signup confirmation and use the newest link. Supabase confirmation links are single-use and can expire.
 
 ## Sepolia smart-contract deployment
 
