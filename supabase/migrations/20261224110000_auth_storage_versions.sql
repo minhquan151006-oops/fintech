@@ -1,147 +1,244 @@
--- User-scoped LEASE SMART records and private document storage.
--- Run after 001_landlord_admin.sql.
--- Each authenticated account owns its own records; no service-role key is needed
--- in the Streamlit application for ordinary reads/writes.
 
-alter table public.lease_admin_records
-    add column if not exists owner_id uuid references auth.users(id) on delete cascade;
+-- ============================================================
+-- LEASE SMART
+-- User-scoped records and private document storage
+-- Run AFTER 001_landlord_admin.sql
+-- ============================================================
 
-alter table public.lease_admin_records
-    drop constraint if exists lease_admin_records_record_type_check;
+-- 1. Add ownership to existing records
+ALTER TABLE public.lease_admin_records
+ADD COLUMN IF NOT EXISTS owner_id UUID
+REFERENCES auth.users(id) ON DELETE CASCADE;
 
-alter table public.lease_admin_records
-    add constraint lease_admin_records_record_type_check
-    check (
-        record_type in (
-            'properties',
-            'leases',
-            'rent_installments',
-            'rent_transactions',
-            'deposit_transactions',
-            'inventory_items',
-            'handovers',
-            'renewals',
-            'lease_versions',
-            'document_artifacts',
-            'signature_requests',
-            'signature_events',
-            'blockchain_anchors'
-        )
-    );
 
-create index if not exists lease_admin_records_owner_type_updated_idx
-    on public.lease_admin_records (owner_id, record_type, updated_at desc);
+-- 2. Update the allowed record types
+ALTER TABLE public.lease_admin_records
+DROP CONSTRAINT IF EXISTS lease_admin_records_record_type_check;
 
--- Existing rows from the original single-admin/service-role prototype have owner_id NULL.
--- To preserve them, sign up the landlord first, then run this once with that Auth user's UUID:
--- update public.lease_admin_records set owner_id = '<AUTH_USER_UUID>' where owner_id is null;
--- Do not run that statement if the table contains data for more than one landlord.
+ALTER TABLE public.lease_admin_records
+ADD CONSTRAINT lease_admin_records_record_type_check
+CHECK (
+    record_type IN (
+        'properties',
+        'leases',
+        'rent_installments',
+        'rent_transactions',
+        'deposit_transactions',
+        'inventory_items',
+        'handovers',
+        'renewals',
+        'lease_versions',
+        'document_artifacts',
+        'signature_requests',
+        'signature_events',
+        'blockchain_anchors'
+    )
+);
 
-alter table public.lease_admin_records enable row level security;
-revoke all on table public.lease_admin_records from anon;
-grant select, insert, update, delete on table public.lease_admin_records to authenticated;
 
-drop policy if exists "lease_admin_owner_select" on public.lease_admin_records;
-create policy "lease_admin_owner_select"
-on public.lease_admin_records
-for select to authenticated
-using ((select auth.uid()) = owner_id);
+-- 3. Create an index for user-specific queries
+CREATE INDEX IF NOT EXISTS
+lease_admin_records_owner_type_updated_idx
+ON public.lease_admin_records (
+    owner_id,
+    record_type,
+    updated_at DESC
+);
 
-drop policy if exists "lease_admin_owner_insert" on public.lease_admin_records;
-create policy "lease_admin_owner_insert"
-on public.lease_admin_records
-for insert to authenticated
-with check ((select auth.uid()) = owner_id);
 
-drop policy if exists "lease_admin_owner_update" on public.lease_admin_records;
-create policy "lease_admin_owner_update"
-on public.lease_admin_records
-for update to authenticated
-using ((select auth.uid()) = owner_id)
-with check ((select auth.uid()) = owner_id);
+-- 4. Enable Row Level Security
+ALTER TABLE public.lease_admin_records
+ENABLE ROW LEVEL SECURITY;
 
-drop policy if exists "lease_admin_owner_delete" on public.lease_admin_records;
-create policy "lease_admin_owner_delete"
-on public.lease_admin_records
-for delete to authenticated
-using ((select auth.uid()) = owner_id);
 
--- Private buckets. Object paths must begin with the authenticated user's UUID.
-insert into storage.buckets (id, name, public)
-values
+-- 5. Set database permissions
+REVOKE ALL
+ON TABLE public.lease_admin_records
+FROM anon;
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON TABLE public.lease_admin_records
+TO authenticated;
+
+
+-- 6. Remove previous ownership policies if present
+DROP POLICY IF EXISTS
+"lease_admin_owner_select"
+ON public.lease_admin_records;
+
+DROP POLICY IF EXISTS
+"lease_admin_owner_insert"
+ON public.lease_admin_records;
+
+DROP POLICY IF EXISTS
+"lease_admin_owner_update"
+ON public.lease_admin_records;
+
+DROP POLICY IF EXISTS
+"lease_admin_owner_delete"
+ON public.lease_admin_records;
+
+
+-- 7. Create user ownership policies
+
+CREATE POLICY "lease_admin_owner_select"
+ON public.lease_admin_records
+FOR SELECT
+TO authenticated
+USING (
+    owner_id = (SELECT auth.uid())
+);
+
+CREATE POLICY "lease_admin_owner_insert"
+ON public.lease_admin_records
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    owner_id = (SELECT auth.uid())
+);
+
+CREATE POLICY "lease_admin_owner_update"
+ON public.lease_admin_records
+FOR UPDATE
+TO authenticated
+USING (
+    owner_id = (SELECT auth.uid())
+)
+WITH CHECK (
+    owner_id = (SELECT auth.uid())
+);
+
+CREATE POLICY "lease_admin_owner_delete"
+ON public.lease_admin_records
+FOR DELETE
+TO authenticated
+USING (
+    owner_id = (SELECT auth.uid())
+);
+
+
+-- ============================================================
+-- 8. CREATE PRIVATE STORAGE BUCKETS
+-- ============================================================
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES
     ('lease-documents', 'lease-documents', false),
     ('signature-evidence', 'signature-evidence', false),
     ('property-media', 'property-media', false),
     ('handover-evidence', 'handover-evidence', false),
     ('payment-receipts', 'payment-receipts', false)
-on conflict (id) do update set public = false;
 
-drop policy if exists "lease-smart-private-files-select" on storage.objects;
-create policy "lease-smart-private-files-select"
-on storage.objects
-for select to authenticated
-using (
-    bucket_id in (
+ON CONFLICT (id)
+DO UPDATE SET public = false;
+
+
+-- ============================================================
+-- 9. STORAGE ACCESS POLICIES
+-- Every file path must begin with the user's Auth UUID.
+-- Example:
+-- USER_UUID/lease-agreement.pdf
+-- ============================================================
+
+-- SELECT: Read and download files
+DROP POLICY IF EXISTS
+"lease-smart-private-files-select"
+ON storage.objects;
+
+CREATE POLICY "lease-smart-private-files-select"
+ON storage.objects
+FOR SELECT
+TO authenticated
+USING (
+    bucket_id IN (
         'lease-documents',
         'signature-evidence',
         'property-media',
         'handover-evidence',
         'payment-receipts'
     )
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    AND (storage.foldername(name))[1] =
+        (SELECT auth.uid())::text
 );
 
-drop policy if exists "lease-smart-private-files-insert" on storage.objects;
-create policy "lease-smart-private-files-insert"
-on storage.objects
-for insert to authenticated
-with check (
-    bucket_id in (
+
+-- INSERT: Upload new files
+DROP POLICY IF EXISTS
+"lease-smart-private-files-insert"
+ON storage.objects;
+
+CREATE POLICY "lease-smart-private-files-insert"
+ON storage.objects
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    bucket_id IN (
         'lease-documents',
         'signature-evidence',
         'property-media',
         'handover-evidence',
         'payment-receipts'
     )
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    AND (storage.foldername(name))[1] =
+        (SELECT auth.uid())::text
 );
 
-drop policy if exists "lease-smart-private-files-update" on storage.objects;
-create policy "lease-smart-private-files-update"
-on storage.objects
-for update to authenticated
-using (
-    bucket_id in (
+
+-- UPDATE: Replace or update existing files
+DROP POLICY IF EXISTS
+"lease-smart-private-files-update"
+ON storage.objects;
+
+CREATE POLICY "lease-smart-private-files-update"
+ON storage.objects
+FOR UPDATE
+TO authenticated
+USING (
+    bucket_id IN (
         'lease-documents',
         'signature-evidence',
         'property-media',
         'handover-evidence',
         'payment-receipts'
     )
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    AND (storage.foldername(name))[1] =
+        (SELECT auth.uid())::text
 )
-with check (
-    bucket_id in (
+WITH CHECK (
+    bucket_id IN (
         'lease-documents',
         'signature-evidence',
         'property-media',
         'handover-evidence',
         'payment-receipts'
     )
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    AND (storage.foldername(name))[1] =
+        (SELECT auth.uid())::text
 );
 
-drop policy if exists "lease-smart-private-files-delete" on storage.objects;
-create policy "lease-smart-private-files-delete"
-on storage.objects
-for delete to authenticated
-using (
-    bucket_id in (
+
+-- DELETE: Remove files belonging to the user
+DROP POLICY IF EXISTS
+"lease-smart-private-files-delete"
+ON storage.objects;
+
+CREATE POLICY "lease-smart-private-files-delete"
+ON storage.objects
+FOR DELETE
+TO authenticated
+USING (
+    bucket_id IN (
         'lease-documents',
         'signature-evidence',
         'property-media',
         'handover-evidence',
         'payment-receipts'
     )
-    and (storage.foldername(name))[1] = (select auth.uid())::text
+    AND (storage.foldername(name))[1] =
+        (SELECT auth.uid())::text
 );
+
+
+-- ============================================================
+-- END OF MIGRATION
+-- ============================================================
