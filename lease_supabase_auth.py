@@ -47,18 +47,51 @@ def sign_in_with_password(supabase_url: str, publishable_key: str, email: str, p
     return client, response.user, session_tokens(response.session)
 
 
-def sign_up_with_password(supabase_url: str, publishable_key: str, email: str, password: str):
+def sign_up_with_password(
+    supabase_url: str,
+    publishable_key: str,
+    email: str,
+    password: str,
+    email_redirect_to: str | None = None,
+):
     client = create_auth_client(supabase_url, publishable_key)
+    credentials = {
+        "email": email.strip(),
+        "password": password,
+    }
+    if email_redirect_to:
+        credentials["options"] = {"email_redirect_to": email_redirect_to}
     try:
-        response = client.auth.sign_up({
-            "email": email.strip(),
-            "password": password,
-        })
+        response = client.auth.sign_up(credentials)
     except Exception as exc:
-        raise SupabaseAuthError("Could not create the account. Check the email, password and Supabase Auth settings.") from exc
+        raise SupabaseAuthError(
+            "Could not create the account. Check the email, password and Supabase Auth settings."
+        ) from exc
     if response.session and response.user:
         return client, response.user, session_tokens(response.session), True
     return client, response.user, {}, False
+
+
+def resend_signup_confirmation(
+    supabase_url: str,
+    publishable_key: str,
+    email: str,
+    email_redirect_to: str | None = None,
+):
+    """Request a fresh signup-confirmation email using the app's current URL."""
+    client = create_auth_client(supabase_url, publishable_key)
+    credentials = {
+        "type": "signup",
+        "email": email.strip(),
+    }
+    if email_redirect_to:
+        credentials["options"] = {"email_redirect_to": email_redirect_to}
+    try:
+        return client.auth.resend(credentials)
+    except Exception as exc:
+        raise SupabaseAuthError(
+            "Could not resend the confirmation email. Check that this address has a pending signup and try again."
+        ) from exc
 
 
 def restore_session(
