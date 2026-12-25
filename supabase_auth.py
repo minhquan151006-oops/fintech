@@ -14,7 +14,12 @@ def create_auth_client(supabase_url: str, publishable_key: str):
     try:
         from supabase import create_client
     except ImportError as exc:
-        raise SupabaseAuthError("Install the pinned supabase package from requirements.txt.") from exc
+        raise SupabaseAuthError(
+            "The Supabase Python SDK could not be imported in this Streamlit runtime. "
+            "Confirm that the app is using the repository-root requirements.txt, "
+            "then reboot the app to reinstall dependencies. "
+            f"Import detail: {type(exc).__name__}: {exc}"
+        ) from exc
     # Do not cache this client globally: each Streamlit browser session has its own JWT.
     return create_client(supabase_url.rstrip("/"), publishable_key)
 
