@@ -11,6 +11,7 @@ from landlord_admin import render_landlord_admin
 from lease_supabase_auth import (
     SupabaseAuthError,
     restore_session,
+    resend_signup_confirmation,
     sign_in_with_password,
     sign_out,
     sign_up_with_password,
@@ -28,6 +29,26 @@ def get_secret(name: str) -> str:
     if value not in (None, ""):
         return str(value).strip()
     return str(os.getenv(name, "")).strip()
+
+
+def get_auth_email_redirect_url() -> str:
+    """Return the deployed app URL for Supabase confirmation links.
+
+    APP_BASE_URL can explicitly override the URL. Otherwise, use the URL
+    through which the current browser session opened this Streamlit app.
+    """
+    configured_url = get_secret("APP_BASE_URL")
+    if configured_url:
+        candidate = configured_url.strip()
+    else:
+        try:
+            candidate = str(st.context.url or "").strip()
+        except Exception:
+            candidate = ""
+
+    if not candidate.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        return ""
+    return candidate.rstrip("/") + "/"
 
 
 st.set_page_config(
@@ -281,6 +302,7 @@ with tab_admin:
         or get_secret("SUPABASE_ANON_KEY")
     )
     sqlite_path = get_secret("LEASE_DB_PATH") or "lease_admin.db"
+    email_redirect_url = get_auth_email_redirect_url()
 
     if supabase_url and supabase_publishable_key:
         st.markdown("#### Landlord account")
@@ -350,7 +372,11 @@ with tab_admin:
                     else:
                         try:
                             auth_client, auth_user, tokens, signed_in = sign_up_with_password(
-                                supabase_url, supabase_publishable_key, new_email, new_password
+                                supabase_url,
+                                supabase_publishable_key,
+                                new_email,
+                                new_password,
+                                email_redirect_url or None,
                             )
                             if signed_in:
                                 st.session_state["supabase_access_token"] = tokens["access_token"]
@@ -361,6 +387,39 @@ with tab_admin:
                                 st.success("Account created. Check your email to confirm the address, then sign in.")
                         except SupabaseAuthError as exc:
                             st.error(str(exc))
+
+            if email_redirect_url:
+                st.caption(f"Confirmation links will return to: {email_redirect_url}")
+            else:
+                st.warning(
+                    "Could not determine this app's public URL. Set APP_BASE_URL in Streamlit Secrets "
+                    "to your deployed Streamlit URL so confirmation links return to the app."
+                )
+
+            with st.form("supabase_resend_confirmation_form"):
+                resend_email = st.text_input(
+                    "Email address for a new confirmation link",
+                    key="landlord_resend_email",
+                )
+                resend_submit = st.form_submit_button("Resend confirmation email")
+            if resend_submit:
+                if not resend_email.strip():
+                    st.error("Enter the email address used when creating the landlord account.")
+                else:
+                    try:
+                        resend_signup_confirmation(
+                            supabase_url,
+                            supabase_publishable_key,
+                            resend_email,
+                            email_redirect_url or None,
+                        )
+                        st.success(
+                            "A new confirmation email has been requested. Use the newest email link; "
+                            "older links may no longer work."
+                        )
+                    except SupabaseAuthError as exc:
+                        st.error(str(exc))
+
         st.caption(
             "Each authenticated account can access only its own landlord records. "
             "Run migration 20261224110000_auth_storage_versions.sql before using this mode."
