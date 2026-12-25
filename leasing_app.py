@@ -8,7 +8,7 @@ from datetime import date
 from lease_contract import LeaseContract, build_contract, validate_lease_contract, calculate_rent_summary
 from lease_admin_store import LeaseAdminStore
 from landlord_admin import render_landlord_admin
-from supabase_auth import (
+from lease_supabase_auth import (
     SupabaseAuthError,
     restore_session,
     sign_in_with_password,
