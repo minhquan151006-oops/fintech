@@ -383,8 +383,18 @@ with tab_admin:
                                 st.session_state["supabase_refresh_token"] = tokens["refresh_token"]
                                 st.success("Account created.")
                                 st.rerun()
+                            elif auth_user and not getattr(auth_user, "identities", None):
+                                st.info(
+                                    "An account with this email already exists. "
+                                    "Please use the **Sign in** tab instead. "
+                                    "Repeated signup requests do not necessarily send another confirmation email. "
+                                    "If sign-in reports that email confirmation is still pending, use the resend form below."
+                                )
                             else:
-                                st.success("Account created. Check your email to confirm the address, then sign in.")
+                                st.success(
+                                    "Signup request accepted. Check your inbox for the confirmation email. "
+                                    "If it does not arrive, use the resend form below."
+                                )
                         except SupabaseAuthError as exc:
                             st.error(str(exc))
 
