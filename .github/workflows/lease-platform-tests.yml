@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m py_compile app.py leasing_app.py lease_contract.py lease_admin_store.py landlord_admin.py
           python -m py_compile document_versioning.py document_service.py document_storage.py
-          python -m py_compile supabase_auth.py chain_service.py signature_workflow.py
+          python -m py_compile lease_supabase_auth.py chain_service.py signature_workflow.py
 
       - name: Run Python tests
         run: |
