@@ -276,14 +276,20 @@ async def docuseal_webhook(request: Request):
         detail = detail_response.json()
         if str(detail.get("status") or "").lower() != "completed":
             raise RuntimeError("DocuSeal API has not confirmed completed submission status.")
-        metadata = detail.get("metadata") or {}
-        first = rows[0]
-        if (str(metadata.get("lease_id")) != str(first.get("lease_id"))
-            or str(metadata.get("lease_version")) != str(first.get("version"))
-            or str(metadata.get("document_commitment") or "").removeprefix("0x").lower()
-               != str(first.get("document_commitment") or "").removeprefix("0x").lower()):
-            raise RuntimeError("DocuSeal metadata does not match the frozen lease version.")
         submitters = detail.get("submitters") or data.get("submitters") or []
+        first = rows[0]
+        expected_lease = str(first.get("lease_id"))
+        expected_version = str(first.get("version"))
+        expected_commitment = str(first.get("document_commitment") or "").removeprefix("0x").lower()
+        signer_metadata = [s.get("metadata") or {} for s in submitters]
+        metadata_ok = all(
+            str(m.get("lease_id")) == expected_lease
+            and str(m.get("lease_version")) == expected_version
+            and str(m.get("document_commitment") or "").removeprefix("0x").lower() == expected_commitment
+            for m in signer_metadata
+        ) and len(signer_metadata) == 2
+        if not metadata_ok:
+            raise RuntimeError("DocuSeal signer metadata does not match the frozen lease version.")
         signers = []
         for signer in submitters:
             if str(signer.get("status") or "").lower() != "completed" or not signer.get("completed_at"):
