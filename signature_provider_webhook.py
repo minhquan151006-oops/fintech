@@ -190,7 +190,10 @@ async def dropbox_sign_webhook(request: Request):
     data = event.get("signature_request") or {}
     request_id = str(data.get("signature_request_id") or "")
     if not request_id:
-        raise HTTPException(status_code=400, detail="Missing Dropbox Sign signature_request_id.")
+        # Dropbox Sign's dashboard callback test can send a valid event envelope
+        # without a signature_request object. The hash has already been verified,
+        # so acknowledge the callback without treating it as a lease-signing event.
+        return "Hello API Event Received"
     rows = _matching("Dropbox Sign", request_id, "dropbox_sign_request_id")
     if not rows:
         return "Hello API Event Received"
