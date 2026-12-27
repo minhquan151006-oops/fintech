@@ -1210,7 +1210,6 @@ def render_landlord_admin(store) -> None:
                     st.caption("No private cloud document copies are saved for this version.")
 
                 st.info(
-                    "DocuSign completion is not inferred from a typed name or checkbox. "
-                    "A separate HTTPS listener must verify DocuSign Connect's HMAC, confirm the completed envelope and both recipient identities, "
-                    "download the signed PDF and Certificate of Completion, and store the evidence privately before blockchain activation."
+                    "Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, "
+                    "checks both signer identities and the completed artifact, and stores evidence privately before blockchain activation."
                 )
