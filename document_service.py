@@ -304,8 +304,20 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
         body_style,
     ))
     signature_data = [[
-        para("LANDLORD / BÊN CHO THUÊ\n\n\nSignature / Chữ ký: ____________________\nDate / Ngày: ____________________", body_style),
-        para("TENANT / BÊN THUÊ\n\n\nSignature / Chữ ký: ____________________\nDate / Ngày: ____________________", body_style),
+        Paragraph(
+            "LANDLORD / BÊN CHO THUÊ<br/><br/><br/>"
+            "Signature / Chữ ký: ____________________<br/>"
+            "<font color='#FFFFFF' size='1'>LEASE_LANDLORD_SIGN_HERE</font><br/>"
+            "Date / Ngày: ____________________",
+            body_style,
+        ),
+        Paragraph(
+            "TENANT / BÊN THUÊ<br/><br/><br/>"
+            "Signature / Chữ ký: ____________________<br/>"
+            "<font color='#FFFFFF' size='1'>LEASE_TENANT_SIGN_HERE</font><br/>"
+            "Date / Ngày: ____________________",
+            body_style,
+        ),
     ]]
     signature_table = Table(signature_data, colWidths=[93*mm, 93*mm], rowHeights=[37*mm])
     signature_table.setStyle(TableStyle([
