@@ -167,12 +167,13 @@ class DocuSignClient:
     def _api(self, method: str, path: str, *, json_body=None, params=None):
         self._authenticate()
         url = f"{self.base_uri}/restapi/v2.1/accounts/{self.account_id}{path}"
+        accept_header = "application/pdf" if "/documents/" in path else "application/json"
         response = self.session.request(
             method,
             url,
             headers={
                 "Authorization": f"Bearer {self.access_token}",
-                "Accept": "application/json",
+                "Accept": accept_header,
             },
             json=json_body,
             params=params,
@@ -185,7 +186,7 @@ class DocuSignClient:
                 url,
                 headers={
                     "Authorization": f"Bearer {self.access_token}",
-                    "Accept": "application/json",
+                    "Accept": accept_header,
                 },
                 json=json_body,
                 params=params,
@@ -291,6 +292,9 @@ class DocuSignClient:
 
     def get_recipients(self, envelope_id: str) -> dict:
         return self._api("GET", f"/envelopes/{envelope_id}/recipients").json()
+
+    def get_custom_fields(self, envelope_id: str) -> dict:
+        return self._api("GET", f"/envelopes/{envelope_id}/custom_fields").json()
 
     def download_document(
         self,
