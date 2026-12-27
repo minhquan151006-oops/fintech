@@ -255,7 +255,7 @@ async def docuseal_webhook(request: Request):
         raise HTTPException(status_code=400, detail="Invalid DocuSeal webhook JSON.") from exc
     event_type = str(event.get("event_type") or "")
     data = event.get("data") or {}
-    submission_id = str(data.get("id") or "")
+    submission_id = str(data.get("submission_id") or data.get("id") or "")
     if not submission_id:
         raise HTTPException(status_code=400, detail="Missing DocuSeal submission ID.")
     rows = _matching("DocuSeal", submission_id, "docuseal_submission_id")
