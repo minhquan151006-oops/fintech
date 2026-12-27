@@ -1019,7 +1019,7 @@ def render_landlord_admin(store) -> None:
                     provider_key = _read_secret("DOCUSEAL_API_KEY")
                     webhook_url = _read_secret("DOCUSEAL_WEBHOOK_URL")
                     provider_client = DocuSealClient(provider_key) if provider_key else None
-                    st.caption("Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets.")
+                    st.caption("Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets. Direct PDF submission requires DocuSeal Pro API access.")
 
                 if not getattr(store, "is_cloud_persistent", False):
                     st.warning(
