@@ -5,6 +5,8 @@ import calendar
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
 from uuid import uuid4
+import hashlib
+import os
 
 import streamlit as st
 
@@ -20,6 +22,8 @@ from signature_workflow import (
     create_signature_request,
 )
 from document_service import build_bilingual_docx, build_bilingual_pdf
+from lease_contract import LeaseContract
+from docusign_service import DocuSignClient, DocuSignError, DocuSignConfigurationError
 from document_storage import upload_private_file
 from document_storage import create_private_download_url
 
@@ -979,49 +983,197 @@ def render_landlord_admin(store) -> None:
                             st.code(str(exc))
 
                 st.divider()
-                st.markdown("#### Two-party signing workflow")
+                st.markdown("#### DocuSign electronic signing")
                 st.caption(
-                    "This creates signing intents only. A real provider adapter must deliver and verify "
-                    "the electronic-signature event before the workflow records a signature as verified."
+                    "Send one frozen PDF to both parties in a single DocuSign envelope. "
+                    "The landlord signs first, then the tenant. The app records signatures only "
+                    "after the verified DocuSign Connect callback confirms completion."
                 )
-                request_columns = st.columns(2)
-                with request_columns[0]:
-                    with st.form("create_lease_signature_request"):
-                        signer_role = st.selectbox("Signer role", ["Landlord", "Tenant"])
-                        signer_email = st.text_input("Signer email")
-                        provider_name = st.selectbox(
-                            "Signature provider",
-                            ["Not connected", "DocuSign", "Dropbox Sign", "DocuSeal", "Other"],
+
+                def _read_secret(name: str) -> str:
+                    try:
+                        value = st.secrets.get(name, "")
+                    except Exception:
+                        value = ""
+                    return str(value or os.getenv(name, "")).strip()
+
+                docusign_keys = (
+                    "DOCUSIGN_INTEGRATION_KEY",
+                    "DOCUSIGN_USER_ID",
+                    "DOCUSIGN_ACCOUNT_ID",
+                    "DOCUSIGN_RSA_PRIVATE_KEY",
+                    "DOCUSIGN_OAUTH_HOST",
+                    "DOCUSIGN_BASE_URI",
+                    "DOCUSIGN_REDIRECT_URI",
+                )
+                docusign_settings = {key: _read_secret(key) for key in docusign_keys}
+                webhook_url = _read_secret("DOCUSIGN_WEBHOOK_URL")
+                docusign_client = None
+                try:
+                    docusign_client = DocuSignClient.from_settings(docusign_settings)
+                    consent_url = DocuSignClient.consent_url(docusign_settings)
+                    st.success("DocuSign API settings are present.")
+                    st.link_button("Grant DocuSign API consent", consent_url)
+                    if webhook_url:
+                        st.caption(f"Connect listener: {webhook_url}")
+                    else:
+                        st.warning(
+                            "DOCUSIGN_WEBHOOK_URL is not set in Streamlit Secrets. "
+                            "Deploy the webhook listener and configure DocuSign Connect before sending real signing requests."
                         )
-                        create_request = st.form_submit_button("Create signing intent")
-                    if create_request:
-                        try:
-                            request = create_signature_request(
-                                store,
-                                selected_chain_lease,
-                                selected_version_number,
-                                signer_role.lower(),
-                                signer_email,
-                                provider_name,
+                except DocuSignConfigurationError as exc:
+                    st.info("DocuSign is not configured yet. Complete the setup in the repository README.")
+                    st.caption(str(exc))
+
+                if not getattr(store, "is_cloud_persistent", False):
+                    st.warning(
+                        "Electronic signing requires the authenticated Supabase storage mode. "
+                        "Local SQLite demo records cannot receive durable provider callbacks or private signed-document storage."
+                    )
+                elif not docusign_client:
+                    st.info("Add the DocuSign settings to Streamlit Secrets to enable the send form.")
+                elif not webhook_url:
+                    st.info("The send form stays disabled until the public HTTPS Connect listener is configured.")
+                else:
+                    selected_lease_record = leases_by_id[selected_chain_lease]
+                    existing_requests = [
+                        item for item in store.list_records("signature_requests")
+                        if item.get("lease_id") == selected_chain_lease
+                        and int(item.get("version", 0)) == selected_version_number
+                    ]
+                    prior_docusign = [
+                        item for item in existing_requests
+                        if item.get("provider") == "DocuSign"
+                        and item.get("docusign_envelope_id")
+                        and item.get("status") not in {"Declined", "Voided", "Cancelled", "Failed"}
+                    ]
+                    if prior_docusign:
+                        st.warning(
+                            "A DocuSign envelope already exists for this frozen version. "
+                            "Do not send a duplicate envelope."
+                        )
+                        for item in prior_docusign:
+                            st.caption(
+                                f"{item.get('party_role', '').title()} · "
+                                f"{item.get('signer_email', '')} · "
+                                f"Envelope {str(item.get('docusign_envelope_id', ''))[:18]}… · "
+                                f"{item.get('status', '')}"
                             )
-                            st.success(f"Signing intent recorded: {request['id'][:12]}")
-                            st.rerun()
-                        except (SignatureWorkflowError, ValueError) as exc:
-                            st.error(str(exc))
+                    else:
+                        with st.form("send_docusign_lease_envelope"):
+                            st.markdown("**Signer details**")
+                            landlord_email = st.text_input(
+                                "Landlord email address",
+                                placeholder="landlord@example.com",
+                            )
+                            tenant_email = st.text_input(
+                                "Tenant email address",
+                                placeholder="tenant@example.com",
+                            )
+                            send_for_signature = st.form_submit_button(
+                                "Send lease to both parties via DocuSign",
+                                type="primary",
+                            )
+
+                        if send_for_signature:
+                            try:
+                                if not webhook_url.startswith("https://"):
+                                    raise DocuSignConfigurationError(
+                                        "DOCUSIGN_WEBHOOK_URL must be a public HTTPS URL."
+                                    )
+                                if not selected_version_record.get("payload"):
+                                    raise SignatureWorkflowError(
+                                        "This frozen version does not contain the original lease payload."
+                                    )
+                                chain_check = chain.get_version(
+                                    selected_chain_lease, selected_version_number
+                                ) if chain else {"exists": False}
+                                if not chain_check.get("exists"):
+                                    raise SignatureWorkflowError(
+                                        "Anchor this exact frozen version on Sepolia before sending it for signature."
+                                    )
+                                onchain_hash = str(chain_check.get("document_commitment", "")).removeprefix("0x").lower()
+                                if onchain_hash != commitment.lower():
+                                    raise SignatureWorkflowError(
+                                        "The on-chain commitment does not match this frozen lease version."
+                                    )
+
+                                payload = dict(selected_version_record["payload"])
+                                payload["start_date"] = date.fromisoformat(str(payload["start_date"])[:10])
+                                payload["end_date"] = date.fromisoformat(str(payload["end_date"])[:10])
+                                contract = LeaseContract(**payload)
+                                pdf_bytes = build_bilingual_pdf(contract, selected_version_record)
+                                source_pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+                                landlord_name = str(selected_lease_record.get("landlord_name") or "Landlord")
+                                tenant_name = str(selected_lease_record.get("tenant_name") or "Tenant")
+                                envelope_id = docusign_client.create_draft_envelope(
+                                    pdf_bytes,
+                                    lease_id=selected_chain_lease,
+                                    version=selected_version_number,
+                                    document_commitment=commitment,
+                                    landlord_name=landlord_name,
+                                    landlord_email=landlord_email,
+                                    tenant_name=tenant_name,
+                                    tenant_email=tenant_email,
+                                )
+
+                                created_requests = []
+                                for role, name, email, recipient_id in (
+                                    ("landlord", landlord_name, landlord_email, "1"),
+                                    ("tenant", tenant_name, tenant_email, "2"),
+                                ):
+                                    request_record = create_signature_request(
+                                        store,
+                                        selected_chain_lease,
+                                        selected_version_number,
+                                        role,
+                                        email,
+                                        "DocuSign",
+                                    )
+                                    request_record.update({
+                                        "provider": "DocuSign",
+                                        "signer_name": name,
+                                        "signer_email": email.strip().lower(),
+                                        "docusign_envelope_id": envelope_id,
+                                        "docusign_recipient_id": recipient_id,
+                                        "source_pdf_sha256": source_pdf_sha,
+                                        "status": "Draft created - not yet sent",
+                                    })
+                                    store.save_record("signature_requests", request_record)
+                                    created_requests.append(request_record)
+
+                                docusign_client.send_envelope(envelope_id)
+                                for request_record in created_requests:
+                                    request_record["status"] = "Sent to signer via DocuSign"
+                                    request_record["docusign_status"] = "sent"
+                                    store.save_record("signature_requests", request_record)
+
+                                st.success(
+                                    "DocuSign envelope sent to both parties. "
+                                    "The landlord receives the first signing invitation; the tenant receives it after the landlord signs."
+                                )
+                                st.code(envelope_id)
+                                st.rerun()
+                            except (DocuSignError, DocuSignConfigurationError, SignatureWorkflowError, ValueError) as exc:
+                                st.error(str(exc))
+                            except Exception as exc:
+                                st.error("Could not send the DocuSign envelope.")
+                                st.caption(str(exc))
 
                 requests = [
                     item for item in store.list_records("signature_requests")
                     if item.get("lease_id") == selected_chain_lease
                     and int(item.get("version", 0)) == selected_version_number
                 ]
-                with request_columns[1]:
-                    st.markdown("**Signing requests**")
-                    _display_table([{
-                        "Role": item.get("party_role"),
-                        "Email": item.get("signer_email"),
-                        "Provider": item.get("provider"),
-                        "Status": item.get("status"),
-                    } for item in requests], "No signing intents have been created for this version.")
+                st.markdown("**Signing requests**")
+                _display_table([{
+                    "Role": item.get("party_role"),
+                    "Email": item.get("signer_email"),
+                    "Provider": item.get("provider"),
+                    "Envelope": str(item.get("docusign_envelope_id", ""))[:16] + ("…" if item.get("docusign_envelope_id") else ""),
+                    "Status": item.get("status"),
+                } for item in requests], "No signing requests have been sent for this version.")
 
                 signature_events = [
                     item for item in store.list_records("signature_events")
@@ -1036,7 +1188,11 @@ def render_landlord_admin(store) -> None:
                     "Evidence commitment": str(item.get("signature_evidence_commitment", ""))[:18] + "...",
                     "Status": item.get("status"),
                 } for item in signature_events], "No verified provider events are recorded.")
-                verified_roles = {item.get("party_role") for item in signature_events if item.get("status") == "Provider verified"}
+
+                verified_roles = {
+                    item.get("party_role") for item in signature_events
+                    if item.get("status") == "Provider verified"
+                }
                 if chain and verified_roles == {"landlord", "tenant"}:
                     if st.button(
                         "Confirm both verified signatures and activate on-chain",
@@ -1058,7 +1214,7 @@ def render_landlord_admin(store) -> None:
                             st.error(str(exc))
                         except Exception as exc:
                             st.error("Could not complete on-chain activation.")
-                            st.code(str(exc))
+                            st.caption(str(exc))
 
                 st.markdown("#### Private document copies")
                 artifacts = [
@@ -1087,7 +1243,7 @@ def render_landlord_admin(store) -> None:
                     st.caption("No private cloud document copies are saved for this version.")
 
                 st.info(
-                    "Provider connection is not yet enabled. Do not mark a typed name or checkbox as a "
-                    "verified e-signature. The provider webhook must validate its own signature and bind "
-                    "the signed artifact to the exact document commitment before calling the verification service."
+                    "DocuSign completion is not inferred from a typed name or checkbox. "
+                    "A separate HTTPS listener must verify DocuSign Connect's HMAC, confirm the completed envelope and both recipient identities, "
+                    "download the signed PDF and Certificate of Completion, and store the evidence privately before blockchain activation."
                 )
