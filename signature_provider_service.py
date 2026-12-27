@@ -99,12 +99,6 @@ class DocuSealClient:
                  "metadata": {"lease_id": str(lease_id), "lease_version": str(int(version)),
                               "document_commitment": str(commitment).removeprefix("0x").lower()}},
             ],
-            "metadata": {
-                "lease_id": str(lease_id),
-                "lease_version": str(int(version)),
-                "document_commitment": str(commitment).removeprefix("0x").lower(),
-                "application": "LEASE SMART",
-            },
         }
         try:
             response = requests.post(
