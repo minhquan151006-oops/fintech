@@ -95,9 +95,13 @@ class DocuSealClient:
             }],
             "submitters": [
                 {"name": landlord_name.strip() or "Landlord", "email": landlord_email.strip(),
-                 "role": "Landlord", "external_id": f"{lease_id}:{version}:landlord"},
+                 "role": "Landlord", "order": 0, "external_id": f"{lease_id}:{version}:landlord",
+                 "metadata": {"lease_id": str(lease_id), "lease_version": str(int(version)),
+                              "document_commitment": str(commitment).removeprefix("0x").lower()}},
                 {"name": tenant_name.strip() or "Tenant", "email": tenant_email.strip(),
-                 "role": "Tenant", "external_id": f"{lease_id}:{version}:tenant"},
+                 "role": "Tenant", "order": 1, "external_id": f"{lease_id}:{version}:tenant",
+                 "metadata": {"lease_id": str(lease_id), "lease_version": str(int(version)),
+                              "document_commitment": str(commitment).removeprefix("0x").lower()}},
             ],
             "metadata": {
                 "lease_id": str(lease_id),
