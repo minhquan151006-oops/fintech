@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from typing import Any
 
 import requests
@@ -12,6 +13,10 @@ import requests
 
 class SignatureProviderError(RuntimeError):
     pass
+
+
+def _truthy_env_test_mode() -> bool:
+    return os.getenv("DROPBOX_SIGN_TEST_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class DropboxSignClient:
@@ -40,6 +45,7 @@ class DropboxSignClient:
             "metadata[lease_version]": str(int(version)),
             "metadata[document_commitment]": str(commitment).removeprefix("0x").lower(),
             "metadata[application]": "LEASE SMART",
+            "use_text_tags": "true",
             "test_mode": "1" if _truthy_env_test_mode() else "0",
         }
         try:
