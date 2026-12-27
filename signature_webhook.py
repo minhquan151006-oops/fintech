@@ -172,7 +172,7 @@ async def docusign_connect(request: Request):
         if len(expected_commitments) != 1:
             raise RuntimeError("The two signer requests do not refer to the same document commitment.")
         expected_commitment = next(iter(expected_commitments))
-        fields = _custom_fields(envelope)
+        fields = _custom_fields(client.get_custom_fields(envelope_id))
         if (
             fields.get("lease_id") != expected_lease
             or fields.get("lease_version") != str(expected_version)
