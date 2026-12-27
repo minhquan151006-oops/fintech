@@ -25,7 +25,7 @@ class DropboxSignClient:
 
     def send_pdf(self, pdf_bytes: bytes, *, lease_id: str, version: int,
                  commitment: str, landlord_name: str, landlord_email: str,
-                 tenant_name: str, tenant_email: str) -> dict:
+                 tenant_name: str, tenant_email: str, client_id: str = "") -> dict:
         _validate_pdf_and_signers(pdf_bytes, landlord_email, tenant_email)
         data = {
             "title": f"LEASE SMART lease {lease_id} v{version}",
@@ -43,6 +43,8 @@ class DropboxSignClient:
             "metadata[application]": "LEASE SMART",
             "test_mode": "1" if self.test_mode else "0",
         }
+        if client_id.strip():
+            data["client_id"] = client_id.strip()
         try:
             response = requests.post(
                 f"{self.BASE}/signature_request/send",
