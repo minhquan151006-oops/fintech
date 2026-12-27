@@ -127,6 +127,8 @@ DOCUSEAL_WEBHOOK_URL = "https://YOUR-RENDER-SERVICE.onrender.com/webhooks/docuse
 
 6. Add the HMAC secret to the Render webhook service as `DOCUSEAL_WEBHOOK_SECRET`, then redeploy.
 
+**Plan note:** DocuSeal documents the direct `POST /submissions/pdf` endpoint used here as a Pro API feature. Confirm your DocuSeal plan includes it before relying on Plan B, or use a compatible self-hosted DocuSeal deployment.
+
 The PDF contains hidden DocuSeal tags for the Landlord and Tenant signature fields. The submission is configured with preserved signing order so the landlord signs before the tenant.
 
 ### 4. Send a lease
