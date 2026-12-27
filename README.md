@@ -104,6 +104,7 @@ The Streamlit app does not receive public webhook requests. Deploy the separate 
 
 ```toml
 DROPBOX_SIGN_API_KEY = "YOUR_DROPBOX_SIGN_API_KEY"
+DROPBOX_SIGN_CLIENT_ID = "YOUR_DROPBOX_SIGN_API_APP_CLIENT_ID"
 DROPBOX_SIGN_WEBHOOK_URL = "https://YOUR-RENDER-SERVICE.onrender.com/webhooks/dropbox-sign"
 ```
 
