@@ -191,6 +191,7 @@ def record_verified_provider_event(store, event: dict) -> dict:
         "document_commitment": commitment,
         "signature_evidence_commitment": evidence_commitment,
         "signed_at": str(event["signed_at"]),
+        "evidence_metadata": dict(event.get("evidence_metadata") or {}),
         "status": "Provider verified",
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -201,6 +202,10 @@ def record_verified_provider_event(store, event: dict) -> dict:
             request.get("lease_id") == lease_id
             and int(request.get("version", 0)) == version
             and request.get("party_role") == role
+            and (
+                not event.get("signature_request_id")
+                or request.get("id") == event.get("signature_request_id")
+            )
         ):
             request["status"] = "Signed and provider verified"
             request["provider_event_id"] = record["provider_event_id"]
