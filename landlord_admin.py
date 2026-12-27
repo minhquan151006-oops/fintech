@@ -1041,14 +1041,14 @@ def render_landlord_admin(store) -> None:
                     ]
                     prior_provider = [
                         item for item in existing_requests
-                        if item.get("provider") == provider_name
-                        and item.get(provider_id_field)
+                        if (item.get("dropbox_sign_request_id") or item.get("docuseal_submission_id"))
                         and item.get("status") not in {"Declined", "Voided", "Cancelled", "Failed", "Expired"}
                     ]
                     if prior_provider:
+                        active_provider = prior_provider[0].get("provider") or "another provider"
                         st.warning(
-                            f"A {provider_name} signing request already exists for this frozen version. "
-                            "Do not send a duplicate request."
+                            f"A signing request is already active through {active_provider} for this frozen version. "
+                            "Do not send a second provider request until the first request is declined, expired, or cancelled."
                         )
                         for item in prior_provider:
                             st.caption(
