@@ -307,14 +307,14 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
         Paragraph(
             "LANDLORD / BÊN CHO THUÊ<br/><br/><br/>"
             "Signature / Chữ ký: ____________________<br/>"
-            "<font color='#FFFFFF' size='1'>LEASE_LANDLORD_SIGN_HERE</font><br/>"
+            "<font color='#FFFFFF' size='1'>{{Landlord Signature;role=Landlord;type=signature}}</font><br/>"
             "Date / Ngày: ____________________",
             body_style,
         ),
         Paragraph(
             "TENANT / BÊN THUÊ<br/><br/><br/>"
             "Signature / Chữ ký: ____________________<br/>"
-            "<font color='#FFFFFF' size='1'>LEASE_TENANT_SIGN_HERE</font><br/>"
+            "<font color='#FFFFFF' size='1'>{{Tenant Signature;role=Tenant;type=signature}}</font><br/>"
             "Date / Ngày: ____________________",
             body_style,
         ),
