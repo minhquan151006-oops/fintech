@@ -2,7 +2,7 @@
 
 LEASE SMART is a Streamlit application for drafting and managing residential leases in Vietnam. It combines landlord operations, bilingual contract documents, Supabase-backed user-scoped records, immutable document commitments and an Ethereum Sepolia contract registry.
 
-**Important:** This is a development/testnet application. Generated documents are drafts and require legal review. The signature-provider adapter is not yet connected to a production e-signature provider. Do not use mainnet or real funds.
+**Important:** This is a development/testnet application. Generated documents are drafts and require legal review. E-signature providers require their own API credentials and a deployed HTTPS webhook listener. Do not use mainnet or real funds.
 
 ## Current functionality
 
@@ -42,12 +42,12 @@ LEASE SMART is a Streamlit application for drafting and managing residential lea
 
 ### Electronic signatures
 
-- **Primary provider: DocuSign.** The app sends one frozen bilingual PDF in a single DocuSign envelope to the landlord and tenant. The landlord signs first, followed by the tenant.
-- The signed PDF and DocuSign Certificate of Completion are stored in the private Supabase `signature-evidence` bucket.
-- A separate HTTPS webhook service verifies DocuSign Connect HMAC signatures, checks the envelope and both completed recipients, matches the envelope's hidden lease/version/commitment fields to the frozen version, and records provider evidence.
-- The existing provider-neutral workflow then requires both verified roles and a matching Sepolia document commitment before it can activate the lease.
-- **Plan B: Dropbox Sign. Plan C: DocuSeal.** The workflow remains provider-neutral so those adapters can be added later; they are not wired up in this release.
-- A typed name or UI checkbox is never treated as a verified electronic signature. The app does not claim to establish civil identity or legal enforceability; obtain local legal review before real use.
+- **Plan A — Dropbox Sign.** Sends the frozen bilingual PDF as one signature request with two ordered signers: landlord first, tenant second.
+- **Plan B — DocuSeal.** Sends the same frozen PDF directly to DocuSeal. The PDF includes role-specific hidden signature field tags for Landlord and Tenant.
+- The provider-neutral workflow stores one request record per signer and requires both verified roles to refer to the exact same immutable lease version and Sepolia document commitment.
+- A separate HTTPS webhook service verifies Dropbox Sign event hashes or DocuSeal HMAC signatures, checks the provider's completed request and signer email addresses, downloads the signed PDF/audit evidence, and stores the artifacts in the private Supabase `signature-evidence` bucket.
+- Only after both provider-verified signatures exist can the landlord submit both evidence commitments to Sepolia and activate the lease.
+- A typed name or UI checkbox is never treated as a verified electronic signature. The app does not independently establish civil identity or legal enforceability; obtain Vietnamese legal review before real use.
 
 ## Local setup
 
@@ -82,89 +82,64 @@ LANDLORD_ADMIN_PASSWORD = "replace-with-a-long-random-password"
 
 SQLite is local-development storage only. Streamlit Cloud's local filesystem is not durable across all redeploy/restart scenarios.
 
-## DocuSign integration (developer/sandbox environment first)
+## Electronic signature provider setup
 
-The Streamlit app and the DocuSign Connect webhook listener are separate services. Streamlit is not an inbound webhook server, so the listener must be deployed at a public HTTPS URL.
+The Streamlit app does not receive public webhook requests. Deploy the separate webhook listener from `render.yaml` first, then configure provider callback URLs.
 
-### 1. Create a DocuSign developer integration
+### 1. Deploy the webhook listener
 
-1. Create a DocuSign developer/sandbox account at https://developers.docusign.com/.
-2. Open **Apps and Keys** and create an integration key.
-3. Generate an RSA key pair for the integration key and save the private key PEM securely. DocuSign may show the private key only once.
-4. Record the sender user's **User ID** (GUID) and the **API Account ID** from the same account.
-5. Register a redirect URI for the integration key. It must exactly match the URI you configure below.
-6. Grant JWT consent once by opening the **Grant DocuSign API consent** link in the LEASE SMART Blockchain & signatures page and signing in as the configured sender account.
-7. Start with the developer OAuth host `account-d.docusign.com`. Use production credentials and the production OAuth host only after completing DocuSign go-live review.
+1. In Render, create a Blueprint from this repository and select branch `feature/leasing-smart-contract-app`.
+2. The Blueprint runs `uvicorn signature_provider_webhook:app --host 0.0.0.0 --port $PORT`.
+3. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`) in the Render service. This server-side key is only for the webhook service; never put it in the Streamlit app or GitHub.
+4. Set the provider API keys/secrets described below.
+5. After deployment, verify `https://YOUR-RENDER-SERVICE.onrender.com/healthz` returns `{"status":"ok"}`.
 
-DocuSign JWT Grant requires user consent before the app can impersonate the sender. See the official [Python SDK authentication guide](https://developers.docusign.com/docs/esign-rest-api/sdks/python/auth/) and [JWT consent guide](https://developers.docusign.com/platform/auth/jwt-get-token/).
+### 2. Plan A — Dropbox Sign
 
-### 2. Add DocuSign settings to Streamlit Secrets
-
-Add these values to your Streamlit app's Secrets (do not commit them to GitHub):
+1. Create or sign in to a Dropbox Sign account and open **Settings → API**.
+2. Create an API key. Keep it private.
+3. In the API app settings, set its callback URL to `https://YOUR-RENDER-SERVICE.onrender.com/webhooks/dropbox-sign`.
+4. Subscribe to `signature_request_downloadable` and `signature_request_declined` events.
+5. Add these values to **Streamlit Cloud → App → Settings → Secrets**:
 
 ```toml
-DOCUSIGN_INTEGRATION_KEY = "YOUR_INTEGRATION_KEY"
-DOCUSIGN_USER_ID = "YOUR_DOCUSIGN_USER_GUID"
-DOCUSIGN_ACCOUNT_ID = "YOUR_DOCUSIGN_API_ACCOUNT_ID"
-DOCUSIGN_OAUTH_HOST = "account-d.docusign.com"
-DOCUSIGN_REDIRECT_URI = "https://YOUR-REGISTERED-REDIRECT-URI"
-DOCUSIGN_RSA_PRIVATE_KEY = """-----BEGIN RSA PRIVATE KEY-----
-PASTE_THE_COMPLETE_PRIVATE_KEY_HERE
------END RSA PRIVATE KEY-----"""
-DOCUSIGN_WEBHOOK_URL = "https://YOUR-WEBHOOK-SERVICE.onrender.com/webhooks/docusign"
+DROPBOX_SIGN_API_KEY = "YOUR_DROPBOX_SIGN_API_KEY"
+DROPBOX_SIGN_WEBHOOK_URL = "https://YOUR-RENDER-SERVICE.onrender.com/webhooks/dropbox-sign"
 ```
 
-If DocuSign provides a PKCS#8 key, retain its exact BEGIN/END labels. The API base URI is discovered from DocuSign's `/oauth/userinfo` response. Do not paste the private key into chat, source code, or GitHub.
+The callback verifies Dropbox Sign's `event_hash` using the API key. Dropbox Sign's callback uses multipart form data and expects the listener to return `Hello API Event Received`. The app waits for `signature_request_downloadable` before downloading the completed PDF.
 
-### 3. Deploy the webhook listener
+For safe integration testing, optionally set `DROPBOX_SIGN_TEST_MODE = "true"` in Streamlit Secrets. Test-mode requests are not legally binding; turn this off only after you are ready for live signing.
 
-A Render Blueprint is included in `render.yaml`. From the repository, deploy the service using that file. It runs:
+### 3. Plan B — DocuSeal
 
-```powershell
-uvicorn signature_webhook:app --host 0.0.0.0 --port $PORT
+1. Create a DocuSeal account and obtain an API key from the DocuSeal API Console.
+2. In **Console → Webhooks**, add `https://YOUR-RENDER-SERVICE.onrender.com/webhooks/docuseal`.
+3. Enable the `submission.completed`, `form.declined`, and `submission.expired` events.
+4. In the webhook's **Security → HMAC** settings, copy the `whsec_...` secret.
+5. Add these values to **Streamlit Cloud → App → Settings → Secrets**:
+
+```toml
+DOCUSEAL_API_KEY = "YOUR_DOCUSEAL_API_KEY"
+DOCUSEAL_WEBHOOK_URL = "https://YOUR-RENDER-SERVICE.onrender.com/webhooks/docuseal"
 ```
 
-Set these environment variables in the webhook service (Render dashboard). Use the same DocuSign sandbox credentials as the Streamlit app, plus a Supabase server-side key:
+6. Add the HMAC secret to the Render webhook service as `DOCUSEAL_WEBHOOK_SECRET`, then redeploy.
 
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY` (or the newer `SUPABASE_SECRET_KEY`) — webhook service only; never put this key in Streamlit's normal user-facing client or GitHub.
-- `DOCUSIGN_INTEGRATION_KEY`
-- `DOCUSIGN_USER_ID`
-- `DOCUSIGN_ACCOUNT_ID`
-- `DOCUSIGN_RSA_PRIVATE_KEY`
-- `DOCUSIGN_OAUTH_HOST=account-d.docusign.com`
-- `DOCUSIGN_REDIRECT_URI`
-- `DOCUSIGN_CONNECT_HMAC_SECRET`
+The PDF contains hidden DocuSeal tags for the Landlord and Tenant signature fields. The submission is configured with preserved signing order so the landlord signs before the tenant.
 
-After deployment, open `https://YOUR-WEBHOOK-SERVICE.onrender.com/healthz`. It should return a small JSON response with `"status":"ok"`.
-
-The webhook service needs Supabase because it writes provider events and saves the signed PDF/certificate to the private storage bucket. Local SQLite is not suitable for webhook callbacks.
-
-### 4. Configure DocuSign Connect
-
-In the DocuSign developer account:
-
-1. Open **Admin → Connect → Connect Keys** and create an HMAC secret key. Copy it immediately; DocuSign does not display the full key again. Set it as `DOCUSIGN_CONNECT_HMAC_SECRET` on the webhook service.
-2. Open **Admin → Connect → Configurations** and create a custom configuration.
-3. Set the listener URL to `https://YOUR-WEBHOOK-SERVICE.onrender.com/webhooks/docusign`.
-4. Select the JSON SIM event format and subscribe to `envelope-completed`, `envelope-declined`, and `envelope-voided`.
-5. Enable **Include HMAC Signature** and save the configuration.
-6. Send a sandbox test envelope and check the webhook service logs.
-
-DocuSign's HMAC values are Base64-encoded HMAC-SHA256 digests of the exact raw request body. The listener checks the `X-DocuSign-Signature-N` headers before parsing the JSON. See [DocuSign Connect HMAC validation](https://developers.docusign.com/platform/webhooks/connect/validate/) and [Connect setup](https://developers.docusign.com/platform/webhooks/connect/setting-up-hmac/).
-
-### 5. Send a lease for signing
+### 4. Send a lease
 
 1. Sign in to LEASE SMART with the authenticated Supabase landlord account.
-2. Import the lease and freeze its version.
-3. Anchor that exact version on Sepolia.
-4. Open **Landlord Admin → Blockchain & signatures**.
-5. Enter the landlord and tenant email addresses, then choose **Send lease to both parties via DocuSign**.
-6. The landlord receives the first email invitation. After the landlord signs, DocuSign sends the tenant invitation.
-7. Once both have signed, Connect notifies the webhook listener. It validates the event, retrieves the completed envelope, signed PDF and Certificate of Completion, and stores the evidence privately.
-8. Return to the app and refresh the page. Both provider-verified signature events should appear. Only then can the existing Sepolia activation button be used.
+2. Import the lease, freeze its version, and anchor that exact version on Sepolia.
+3. Open **Landlord Admin → Blockchain & signatures**.
+4. Select **Dropbox Sign (Plan A)** or **DocuSeal (Plan B)**.
+5. Enter distinct landlord and tenant email addresses and send the request.
+6. The landlord is invited first, followed by the tenant.
+7. After the provider confirms completion, the webhook validates both signer emails and the exact lease metadata, then stores the signed PDF/audit evidence privately.
+8. Refresh the app. Once both provider-verified signature events appear, use the activation action to submit both attestations to Sepolia.
 
-The webhook listener downloads the completed PDF and certificate from DocuSign instead of trusting a webhook-supplied file. For reliability, host the listener on an always-on HTTPS service. A sleeping/free web instance may delay webhook delivery.
+Do not send duplicate requests for the same lease version. If a request is declined or expires, resolve it with the provider before creating a new version or retrying.
 
 ## Supabase Auth and persistent storage
 
