@@ -5,7 +5,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 from typing import Any
 
 import requests
@@ -15,17 +14,14 @@ class SignatureProviderError(RuntimeError):
     pass
 
 
-def _truthy_env_test_mode() -> bool:
-    return os.getenv("DROPBOX_SIGN_TEST_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 class DropboxSignClient:
     BASE = "https://api.hellosign.com/v3"
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, test_mode: bool = False):
         if not api_key:
             raise SignatureProviderError("Set DROPBOX_SIGN_API_KEY in Streamlit Secrets.")
         self.api_key = api_key
+        self.test_mode = bool(test_mode)
 
     def send_pdf(self, pdf_bytes: bytes, *, lease_id: str, version: int,
                  commitment: str, landlord_name: str, landlord_email: str,
@@ -45,7 +41,7 @@ class DropboxSignClient:
             "metadata[lease_version]": str(int(version)),
             "metadata[document_commitment]": str(commitment).removeprefix("0x").lower(),
             "metadata[application]": "LEASE SMART",
-            "test_mode": "1" if _truthy_env_test_mode() else "0",
+            "test_mode": "1" if self.test_mode else "0",
         }
         try:
             response = requests.post(
