@@ -45,7 +45,6 @@ class DropboxSignClient:
             "metadata[lease_version]": str(int(version)),
             "metadata[document_commitment]": str(commitment).removeprefix("0x").lower(),
             "metadata[application]": "LEASE SMART",
-            "use_text_tags": "true",
             "test_mode": "1" if _truthy_env_test_mode() else "0",
         }
         try:
