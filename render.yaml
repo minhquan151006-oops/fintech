@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: leasesmart-signature-webhooks
+    name: leasesmart-docusign-webhook
     runtime: python
     plan: starter
     buildCommand: pip install -r requirements.txt
