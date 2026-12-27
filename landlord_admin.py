@@ -1007,6 +1007,7 @@ def render_landlord_admin(store) -> None:
                     provider_id_field = "dropbox_sign_request_id"
                     provider_key = _read_secret("DROPBOX_SIGN_API_KEY")
                     webhook_url = _read_secret("DROPBOX_SIGN_WEBHOOK_URL")
+                    dropbox_client_id = _read_secret("DROPBOX_SIGN_CLIENT_ID")
                     provider_client = DropboxSignClient(
                         provider_key,
                         test_mode=_read_secret("DROPBOX_SIGN_TEST_MODE").lower() in {"1", "true", "yes", "on"},
@@ -1029,6 +1030,8 @@ def render_landlord_admin(store) -> None:
                     st.info(f"Add the {provider_name} API key to Streamlit Secrets to enable sending.")
                 elif not webhook_url.startswith("https://"):
                     st.info(f"Set the public HTTPS webhook URL for {provider_name} before sending.")
+                elif provider_name == "Dropbox Sign" and not dropbox_client_id:
+                    st.info("Set DROPBOX_SIGN_CLIENT_ID so requests use the API app whose callback URL points to the webhook listener.")
                 else:
                     selected_lease_record = leases_by_id[selected_chain_lease]
                     existing_requests = [
@@ -1091,6 +1094,7 @@ def render_landlord_admin(store) -> None:
                                     landlord_email=landlord_email,
                                     tenant_name=tenant_name,
                                     tenant_email=tenant_email,
+                                    client_id=dropbox_client_id if provider_name == "Dropbox Sign" else "",
                                 )
                                 provider_request_id = (
                                     str(result.get("signature_request_id") or "")
