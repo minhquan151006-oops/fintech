@@ -18,6 +18,7 @@ from lease_supabase_auth import (
 )
 from document_service import build_bilingual_docx, build_bilingual_pdf
 from document_versioning import create_document_version
+from ai_lease_assistant import LeaseAssistantError, generate_lease_assistant_reply
 
 
 def get_secret(name: str) -> str:
@@ -115,8 +116,8 @@ with st.sidebar:
     st.info("Draft · for legal review")
     st.caption("This tool creates a drafting document, not legal advice.")
 
-tab_builder, tab_preview, tab_admin = st.tabs(
-    ["Contract details", "Preview & download", "Landlord Admin"]
+tab_builder, tab_preview, tab_assistant, tab_admin = st.tabs(
+    ["Contract details", "Preview & download", "AI Lease Assistant", "Landlord Admin"]
 )
 
 with tab_builder:
@@ -290,6 +291,111 @@ with tab_preview:
                 st.warning(f"PDF export: {exc}")
             st.code(document, language="markdown")
 
+
+
+with tab_assistant:
+    st.subheader("AI Lease Assistant")
+    st.caption(
+        "Ask about residential lease clauses, deposits, rent schedules, contract drafting, "
+        "or how to use LEASE SMART."
+    )
+    api_key = get_secret("OPENAI_API_KEY")
+    model_name = get_secret("OPENAI_MODEL") or "gpt-6-luna"
+
+    saved_draft = st.session_state.get("lease_contract")
+    share_draft_terms = False
+    lease_context = ""
+    if saved_draft is not None:
+        share_draft_terms = st.checkbox(
+            "Include selected, non-identifying terms from my generated lease draft",
+            value=False,
+            help=(
+                "When enabled, only lease dates, monthly rent, deposit, payment due day, "
+                "and selected utilities are sent to OpenAI. Names, ID/passport numbers, "
+                "addresses, bank details, and the full contract are excluded."
+            ),
+            key="ai_share_lease_terms",
+        )
+        if share_draft_terms:
+            start_value = getattr(saved_draft, "start_date", None)
+            end_value = getattr(saved_draft, "end_date", None)
+            terms = [
+                f"Lease start date: {start_value.isoformat() if hasattr(start_value, 'isoformat') else str(start_value or 'Not specified')}",
+                f"Lease end date: {end_value.isoformat() if hasattr(end_value, 'isoformat') else str(end_value or 'Not specified')}",
+                f"Monthly rent: {float(getattr(saved_draft, 'monthly_rent', 0) or 0):,.0f} VND",
+                f"Security deposit: {float(getattr(saved_draft, 'security_deposit', 0) or 0):,.0f} VND",
+                f"Payment due day: {int(getattr(saved_draft, 'payment_day', 0) or 0)}",
+                f"Utilities included: {str(getattr(saved_draft, 'utilities_included', '') or 'Not specified')[:300]}",
+            ]
+            lease_context = "\n".join(terms)
+            with st.expander("Review exactly what will be shared with OpenAI"):
+                st.code(lease_context)
+                st.caption(
+                    "Do not enable this option if the lease terms are confidential. "
+                    "No party names, identity numbers, property address, or complete contract are sent."
+                )
+    else:
+        st.caption("Generate a contract first to enable optional, limited lease-term context.")
+
+    st.info(
+        "The assistant provides general information, not legal advice. Verify current Vietnamese "
+        "law with an appropriate professional before relying on a clause or making a legal decision."
+    )
+
+    if not api_key:
+        st.warning("The AI assistant is not configured yet.")
+        st.markdown(
+            "To enable it, create an OpenAI API key and add these entries to "
+            "**Streamlit Cloud → your app → Settings → Secrets**:"
+        )
+        st.code(
+            'OPENAI_API_KEY = "YOUR_OPENAI_API_KEY"\n'
+            'OPENAI_MODEL = "gpt-6-luna"',
+            language="toml",
+        )
+        st.markdown(
+            "Create your key at [OpenAI API Keys](https://platform.openai.com/api-keys). "
+            "Keep it in Streamlit Secrets only; never commit it to GitHub."
+        )
+    else:
+        st.caption(f"Model: {model_name} · powered by the OpenAI Responses API")
+        if "lease_assistant_messages" not in st.session_state:
+            st.session_state["lease_assistant_messages"] = []
+
+        clear_col, _ = st.columns([1, 5])
+        if clear_col.button("Clear conversation", key="clear_lease_assistant"):
+            st.session_state["lease_assistant_messages"] = []
+            st.rerun()
+
+        for chat_message in st.session_state["lease_assistant_messages"]:
+            with st.chat_message(chat_message["role"]):
+                st.markdown(chat_message["content"])
+
+        prompt = st.chat_input(
+            "Ask about lease clauses, deposits, payments, or the app...",
+            key="lease_assistant_input",
+        )
+        if prompt:
+            messages = st.session_state["lease_assistant_messages"]
+            messages.append({"role": "user", "content": prompt.strip()})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking..."):
+                    try:
+                        answer = generate_lease_assistant_reply(
+                            api_key,
+                            messages,
+                            model=model_name,
+                            lease_context=lease_context if share_draft_terms else "",
+                            max_output_tokens=700,
+                        )
+                        st.markdown(answer)
+                        messages.append({"role": "assistant", "content": answer})
+                        st.session_state["lease_assistant_messages"] = messages[-10:]
+                    except LeaseAssistantError as exc:
+                        st.error(str(exc))
+            st.rerun()
 
 
 with tab_admin:
