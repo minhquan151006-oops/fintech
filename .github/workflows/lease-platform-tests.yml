@@ -36,10 +36,11 @@ jobs:
           python -m py_compile document_versioning.py document_service.py document_storage.py
           python -m py_compile lease_supabase_auth.py chain_service.py signature_workflow.py
           python -m py_compile signature_provider_service.py signature_provider_webhook.py
+          python -m py_compile ai_lease_assistant.py
 
       - name: Run Python tests
         run: |
-          python -m unittest -v             test_lease_contract.py             test_lease_admin_store.py             test_document_versioning.py             test_document_service.py             test_signature_workflow.py             test_signature_providers.py
+          python -m unittest -v             test_lease_contract.py             test_lease_admin_store.py             test_document_versioning.py             test_document_service.py             test_signature_workflow.py             test_signature_providers.py             test_ai_lease_assistant.py
 
   solidity-tests:
     runs-on: ubuntu-latest
