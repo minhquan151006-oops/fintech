@@ -40,6 +40,30 @@ LEASE SMART is a Streamlit application for drafting and managing residential lea
 - Private storage buckets for lease documents, signature evidence, property media, handover evidence and payment receipts.
 - Short-lived signed download URLs.
 
+### AI Lease Assistant
+
+- A fourth Streamlit tab provides a conversational assistant for residential lease clauses, deposits, rent schedules, contract drafting and app usage.
+- Uses the OpenAI Responses API. Default model: `gpt-6-luna` (configurable through `OPENAI_MODEL`).
+- Add `OPENAI_API_KEY` to Streamlit Cloud Secrets. The key is read server-side and is never placed in browser code or committed to this repository.
+- Conversation history is held in Streamlit session state and limited to the latest 10 messages.
+- Lease context sharing is off by default. When the user explicitly opts in, only selected non-identifying terms (dates, rent, deposit, due day and utilities) are sent. Names, ID/passport numbers, addresses, bank details, free-text special terms and the full contract are excluded.
+- The assistant provides general information, not legal advice. Current law and contract enforceability require appropriate professional review.
+
+#### OpenAI API setup
+
+1. Create an API key at https://platform.openai.com/api-keys.
+2. In Streamlit Cloud, open the LEASE SMART app's **Settings → Secrets** and add:
+
+   ```toml
+   OPENAI_API_KEY = "YOUR_OPENAI_API_KEY"
+   OPENAI_MODEL = "gpt-6-luna"
+   ```
+
+3. Save Secrets and allow the Streamlit app to restart.
+4. Open the **AI Lease Assistant** tab and send a test question.
+
+API usage is billed separately from ChatGPT. GPT-6 Luna is a cost-efficient paid API model, not a free model. Check the current API pricing and your API project's credit balance before use. Do not commit API keys to GitHub or share them in chat.
+
 ### Electronic signatures
 
 - **Plan A — Dropbox Sign.** Sends the frozen bilingual PDF as one signature request with two ordered signers: landlord first, tenant second.
