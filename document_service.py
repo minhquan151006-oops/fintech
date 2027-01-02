@@ -71,7 +71,7 @@ def _sections(contract: LeaseContract) -> list[tuple[str, str, str, str]]:
             "9. Governing law",
             "9. Luật áp dụng",
             contract.governing_law,
-            "Pháp luật áp dụng: " + contract.governing_law,
+            "Pháp luật áp dụng: " + governing_law,
         ),
     ]
 
@@ -342,6 +342,55 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
 
 
 
+
+def _localized_standard_value(value: str, language: str) -> str:
+    """Translate known standard choices while preserving custom user-entered text."""
+    text = str(value or "")
+    is_vi = str(language).lower() in {"vi", "vn", "vietnamese"}
+    exact_values = {
+        "Bank transfer": ("Bank transfer", "Chuyển khoản ngân hàng"),
+        "Chuyển khoản ngân hàng": ("Bank transfer", "Chuyển khoản ngân hàng"),
+        "Cash": ("Cash", "Tiền mặt"),
+        "Tiền mặt": ("Cash", "Tiền mặt"),
+        "Other": ("Other", "Khác"),
+        "Khác": ("Other", "Khác"),
+        "Vietnamese law": ("Vietnamese law", "Pháp luật Việt Nam"),
+        "Pháp luật Việt Nam": ("Vietnamese law", "Pháp luật Việt Nam"),
+    }
+    if text.strip() in exact_values:
+        return exact_values[text.strip()][1 if is_vi else 0]
+
+    replacements = [
+        ("No utilities included.", "Không bao gồm tiện ích nào.", "No utilities included.", "Không bao gồm tiện ích nào."),
+        ("Building management", "Phí quản lý tòa nhà", "Building management", "Phí quản lý tòa nhà"),
+        ("Trash collection", "Thu gom rác", "Trash collection", "Thu gom rác"),
+        ("Electricity", "Điện", "Electricity", "Điện"),
+        ("Water", "Nước", "Water", "Nước"),
+        (" included.", " được bao gồm.", " included.", " được bao gồm."),
+    ]
+    for english, vietnamese, _, _ in replacements:
+        if is_vi:
+            text = text.replace(english, vietnamese)
+        else:
+            text = text.replace(vietnamese, english)
+    return text
+
+
+def _localized_standard_maintenance(value: str, language: str) -> str:
+    text = str(value or "")
+    english_default = (
+        "Tenant is responsible for minor maintenance; the landlord is responsible "
+        "for major structural repairs."
+    )
+    vietnamese_default = (
+        "Người thuê chịu trách nhiệm bảo trì nhỏ; chủ nhà chịu trách nhiệm "
+        "sửa chữa các hạng mục kết cấu chính."
+    )
+    if text.strip() in {english_default, vietnamese_default}:
+        return vietnamese_default if str(language).lower() in {"vi", "vn", "vietnamese"} else english_default
+    return text
+
+
 def _single_language_content(contract: LeaseContract, language: str) -> dict:
     """Build one-language labels and clause text without translating user-entered fields."""
     lang = str(language or "en").strip().lower()
@@ -350,6 +399,10 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
             f"{row['period']}: {_vnd(row['amount_due'])}"
             for row in contract.rent_breakdown()
         )
+        utilities_text = _localized_standard_value(contract.utilities_included or "No utilities included.", "vi")
+        payment_method = _localized_standard_value(contract.payment_method, "vi")
+        governing_law = _localized_standard_value(contract.governing_law, "vi")
+        maintenance_text = _localized_standard_maintenance(contract.maintenance_responsibility, "vi")
         return {
             "language": "vi",
             "title": "HỢP ĐỒNG THUÊ NHÀ Ở",
@@ -372,9 +425,9 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
                 ("4. TIỀN ĐẶT CỌC",
                  f"Tiền đặt cọc theo thỏa thuận là {_vnd(contract.security_deposit)}. Mọi khoản khấu trừ hoặc hoàn trả tiền đặt cọc cần được ghi nhận bằng chứng từ và thực hiện theo thỏa thuận của các bên cùng quy định pháp luật áp dụng."),
                 ("5. TIỆN ÍCH VÀ DỊCH VỤ",
-                 contract.utilities_included or "Không bao gồm tiện ích hoặc dịch vụ nào, trừ khi các bên có thỏa thuận khác bằng văn bản."),
+                 utilities_text if utilities_text != "Không bao gồm tiện ích nào." else "Không bao gồm tiện ích hoặc dịch vụ nào, trừ khi các bên có thỏa thuận khác bằng văn bản."),
                 ("6. BẢO TRÌ VÀ SỬA CHỮA",
-                 contract.maintenance_responsibility or "Trách nhiệm bảo trì và sửa chữa do các bên thống nhất bằng văn bản."),
+                 maintenance_text or "Trách nhiệm bảo trì và sửa chữa do các bên thống nhất bằng văn bản."),
                 ("7. THÔNG BÁO VÀ CHẤM DỨT HỢP ĐỒNG",
                  f"Thời hạn thông báo theo thỏa thuận là {contract.notice_days} ngày, phù hợp với hợp đồng và quy định pháp luật áp dụng."),
                 ("8. ĐIỀU KHOẢN BỔ SUNG",
@@ -403,6 +456,10 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
         f"{row['period']}: {_vnd(row['amount_due'])}"
         for row in contract.rent_breakdown()
     )
+    utilities_text = _localized_standard_value(contract.utilities_included or "No utilities included.", "en")
+    payment_method = _localized_standard_value(contract.payment_method, "en")
+    governing_law = _localized_standard_value(contract.governing_law, "en")
+    maintenance_text = _localized_standard_maintenance(contract.maintenance_responsibility, "en")
     return {
         "language": "en",
         "title": "RESIDENTIAL LEASE AGREEMENT",
@@ -421,19 +478,19 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
             ("2. LEASE TERM",
              f"The lease begins on {contract.start_date.isoformat()} and ends on {contract.end_date.isoformat()}. Partial months are prorated by actual occupied calendar days."),
             ("3. RENT AND PAYMENT",
-             f"Monthly rent: {_vnd(contract.monthly_rent)}. Estimated rent for the stated term: {_vnd(contract.estimated_total_rent())}. Rent is due on day {contract.payment_day} of each month and shall be paid by: {contract.payment_method}. Calendar-month rent schedule: {schedule}."),
+             f"Monthly rent: {_vnd(contract.monthly_rent)}. Estimated rent for the stated term: {_vnd(contract.estimated_total_rent())}. Rent is due on day {contract.payment_day} of each month and shall be paid by: {payment_method}. Calendar-month rent schedule: {schedule}."),
             ("4. SECURITY DEPOSIT",
              f"The agreed security deposit is {_vnd(contract.security_deposit)}. Any deduction or refund must be documented and handled in accordance with the parties' agreement and applicable law."),
             ("5. UTILITIES AND SERVICES",
-             contract.utilities_included or "No utilities or services are included unless separately agreed in writing."),
+             utilities_text if utilities_text != "No utilities included." else "No utilities or services are included unless separately agreed in writing."),
             ("6. MAINTENANCE AND REPAIRS",
-             contract.maintenance_responsibility or "Maintenance and repair responsibilities must be agreed by the parties in writing."),
+             maintenance_text or "Maintenance and repair responsibilities must be agreed by the parties in writing."),
             ("7. NOTICE AND TERMINATION",
              f"The agreed notice period is {contract.notice_days} days, subject to the agreement and applicable law."),
             ("8. ADDITIONAL TERMS",
              contract.special_terms.strip() or "None."),
             ("9. GOVERNING LAW",
-             "Governing law: " + contract.governing_law),
+             "Governing law: " + governing_law),
         ],
         "acknowledgement": (
             "The parties confirm that they have read, understood and reviewed the terms of this "
