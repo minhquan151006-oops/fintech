@@ -373,10 +373,9 @@ with tab_preview:
 
 
 with tab_assistant:
-    st.subheader("AI Lease Assistant")
+    st.subheader(tr("AI Lease Assistant", "Trợ lý AI hợp đồng"))
     st.caption(
-        "Ask about residential lease clauses, deposits, rent schedules, contract drafting, "
-        "or how to use LEASE SMART."
+        tr("Ask about residential lease clauses, deposits, rent schedules, contract drafting, or how to use LEASE SMART.", "Đặt câu hỏi về điều khoản thuê nhà, tiền đặt cọc, lịch thanh toán, soạn thảo hợp đồng hoặc cách sử dụng LEASE SMART.")
     )
     api_key = get_secret("OPENAI_API_KEY")
     model_name = get_secret("OPENAI_MODEL") or "gpt-6-luna"
@@ -386,12 +385,10 @@ with tab_assistant:
     lease_context = ""
     if saved_draft is not None:
         share_draft_terms = st.checkbox(
-            "Include selected, non-identifying terms from my generated lease draft",
+            tr("Include selected, non-identifying terms from my generated lease draft", "Chia sẻ một số điều khoản không định danh từ hợp đồng đã tạo"),
             value=False,
             help=(
-                "When enabled, only lease dates, monthly rent, deposit, payment due day, "
-                "and selected utilities are sent to OpenAI. Names, ID/passport numbers, "
-                "addresses, bank details, and the full contract are excluded."
+                tr("When enabled, only lease dates, monthly rent, deposit, payment due day, and selected utilities are sent to OpenAI. Names, ID/passport numbers, addresses, bank details, and the full contract are excluded.", "Khi bật, chỉ ngày thuê, tiền thuê, tiền đặt cọc, ngày thanh toán và tiện ích đã chọn được gửi tới OpenAI. Tên, số giấy tờ, địa chỉ, thông tin ngân hàng và toàn bộ hợp đồng sẽ không được gửi."),
             ),
             key="ai_share_lease_terms",
         )
@@ -407,25 +404,22 @@ with tab_assistant:
                 f"Utilities included: {str(getattr(saved_draft, 'utilities_included', '') or 'Not specified')[:300]}",
             ]
             lease_context = "\n".join(terms)
-            with st.expander("Review exactly what will be shared with OpenAI"):
+            with st.expander(tr("Review exactly what will be shared with OpenAI", "Xem chính xác thông tin sẽ chia sẻ với OpenAI")):
                 st.code(lease_context)
                 st.caption(
-                    "Do not enable this option if the lease terms are confidential. "
-                    "No party names, identity numbers, property address, or complete contract are sent."
+                    tr("Do not enable this option if the lease terms are confidential. No party names, identity numbers, property address, or complete contract are sent.", "Không bật tùy chọn này nếu điều khoản hợp đồng cần được bảo mật. Tên các bên, số giấy tờ, địa chỉ bất động sản và toàn bộ hợp đồng sẽ không được gửi."),
                 )
     else:
-        st.caption("Generate a contract first to enable optional, limited lease-term context.")
+        st.caption(tr("Generate a contract first to enable optional, limited lease-term context.", "Hãy tạo hợp đồng trước để bật tùy chọn chia sẻ một số điều khoản giới hạn."))
 
     st.info(
-        "The assistant provides general information, not legal advice. Verify current Vietnamese "
-        "law with an appropriate professional before relying on a clause or making a legal decision."
+        tr("The assistant provides general information, not legal advice. Verify current Vietnamese law with an appropriate professional before relying on a clause or making a legal decision.", "Trợ lý chỉ cung cấp thông tin chung, không phải tư vấn pháp lý. Hãy xác minh quy định pháp luật Việt Nam hiện hành với chuyên gia phù hợp trước khi sử dụng điều khoản hoặc đưa ra quyết định pháp lý."),
     )
 
     if not api_key:
-        st.warning("The AI assistant is not configured yet.")
+        st.warning(tr("The AI assistant is not configured yet.", "Trợ lý AI chưa được cấu hình."))
         st.markdown(
-            "To enable it, create an OpenAI API key and add these entries to "
-            "**Streamlit Cloud → your app → Settings → Secrets**:"
+            tr("To enable it, create an OpenAI API key and add these entries to Streamlit Cloud → your app → Settings → Secrets:", "Để bật tính năng, hãy tạo OpenAI API key và thêm các dòng sau vào Streamlit Cloud → ứng dụng → Settings → Secrets:"),
         )
         st.code(
             'OPENAI_API_KEY = "YOUR_OPENAI_API_KEY"\n'
@@ -437,12 +431,12 @@ with tab_assistant:
             "Keep it in Streamlit Secrets only; never commit it to GitHub."
         )
     else:
-        st.caption(f"Model: {model_name} · powered by the OpenAI Responses API")
+        st.caption(tr(f"Model: {model_name} · powered by the OpenAI Responses API", f"Mô hình: {model_name} · sử dụng OpenAI Responses API"))
         if "lease_assistant_messages" not in st.session_state:
             st.session_state["lease_assistant_messages"] = []
 
         clear_col, _ = st.columns([1, 5])
-        if clear_col.button("Clear conversation", key="clear_lease_assistant"):
+        if clear_col.button(tr("Clear conversation", "Xóa cuộc trò chuyện"), key="clear_lease_assistant"):
             st.session_state["lease_assistant_messages"] = []
             st.rerun()
 
@@ -451,7 +445,7 @@ with tab_assistant:
                 st.markdown(chat_message["content"])
 
         prompt = st.chat_input(
-            "Ask about lease clauses, deposits, payments, or the app...",
+            tr("Ask about lease clauses, deposits, payments, or the app...", "Hỏi về điều khoản thuê, tiền đặt cọc, thanh toán hoặc ứng dụng..."),
             key="lease_assistant_input",
         )
         if prompt:
@@ -517,7 +511,7 @@ with tab_admin:
                     sqlite_path=sqlite_path,
                 )
                 st.caption("Storage: Supabase · user-scoped database access protected by Row Level Security.")
-                render_landlord_admin(admin_store)
+                render_landlord_admin(admin_store, language=app_language)
             except SupabaseAuthError as exc:
                 st.session_state.pop("supabase_access_token", None)
                 st.session_state.pop("supabase_refresh_token", None)
