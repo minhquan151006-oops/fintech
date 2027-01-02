@@ -28,6 +28,129 @@ from document_storage import upload_private_file
 from document_storage import create_private_download_url
 
 
+ADMIN_VI_TRANSLATIONS = {
+"Generate a lease draft in Contract Builder first, then you can add it to the landlord register here.":"Hãy tạo bản dự thảo trong Trình tạo hợp đồng trước, sau đó thêm vào sổ quản lý tại đây.",
+"This exact contract draft is already in your landlord register.":"Bản dự thảo hợp đồng này đã có trong sổ quản lý.",
+"Add generated draft to landlord register":"Thêm bản dự thảo vào sổ quản lý",
+"Draft imported, property linked, rent schedule and immutable version record created.":"Đã nhập bản dự thảo, liên kết bất động sản, tạo lịch thanh toán và bản ghi phiên bản bất biến.",
+"Property address is required.":"Vui lòng nhập địa chỉ bất động sản.",
+"A property with this address already exists.":"Bất động sản có địa chỉ này đã tồn tại.",
+"Property saved.":"Đã lưu bất động sản.",
+"Property":"Bất động sản",
+"Tenant full name":"Họ và tên người thuê",
+"Tenant email / phone (optional)":"Email / số điện thoại người thuê (không bắt buộc)",
+"Lease start":"Ngày bắt đầu thuê",
+"Monthly rent (VND)":"Tiền thuê hàng tháng (VND)",
+"Agreed security deposit (VND)":"Tiền đặt cọc đã thỏa thuận (VND)",
+"Lease end":"Ngày kết thúc thuê",
+"Rent due day":"Ngày đến hạn thanh toán",
+"Payment method":"Phương thức thanh toán",
+"Create lease and rent schedule":"Tạo hợp đồng thuê và lịch thanh toán",
+"Tenant name is required.":"Vui lòng nhập tên người thuê.",
+"Lease end date must be on or after its start date.":"Ngày kết thúc thuê phải bằng hoặc sau ngày bắt đầu.",
+"Lease and monthly rent schedule created.":"Đã tạo hợp đồng thuê và lịch thanh toán hàng tháng.",
+"Select a vacant property to remove":"Chọn bất động sản đang trống để xóa",
+"Delete selected vacant property":"Xóa bất động sản trống đã chọn",
+"Property deleted.":"Đã xóa bất động sản.",
+"Add a property and lease first.":"Trước tiên hãy thêm bất động sản và hợp đồng thuê.",
+"Select lease":"Chọn hợp đồng thuê",
+"Generate missing rent schedule":"Tạo lịch thanh toán còn thiếu",
+"Rent schedule created.":"Đã tạo lịch thanh toán tiền thuê.",
+"##### Installment ledger":"##### Sổ theo dõi kỳ thanh toán",
+"Record a rent payment":"Ghi nhận thanh toán tiền thuê",
+"Installment":"Kỳ thanh toán",
+"Amount received (VND)":"Số tiền đã nhận (VND)",
+"Payment date":"Ngày thanh toán",
+"Received by":"Phương thức nhận",
+"Transaction reference / note":"Mã giao dịch / ghi chú",
+"Record payment":"Ghi nhận thanh toán",
+"Rent payment recorded.":"Đã ghi nhận khoản thanh toán tiền thuê.",
+"##### Payment history":"##### Lịch sử thanh toán",
+"#### Security deposit ledger":"#### Sổ theo dõi tiền đặt cọc",
+"Deposit transaction":"Giao dịch tiền đặt cọc",
+"Amount (VND)":"Số tiền (VND)",
+"Transaction date":"Ngày giao dịch",
+"Reason / reference":"Lý do / mã tham chiếu",
+"Save deposit transaction":"Lưu giao dịch tiền đặt cọc",
+"Refund or deduction cannot exceed the deposit currently held.":"Khoản hoàn trả hoặc khấu trừ không được vượt quá số tiền đặt cọc đang giữ.",
+"Received deposit cannot exceed the agreed security deposit.":"Tiền đặt cọc đã nhận không được vượt quá mức đặt cọc đã thỏa thuận.",
+"Deposit transaction recorded.":"Đã ghi nhận giao dịch tiền đặt cọc.",
+"#### Move-in / move-out inventory":"#### Danh sách tài sản khi nhận / trả nhà",
+"Create a lease before recording inventory or handover.":"Hãy tạo hợp đồng thuê trước khi ghi nhận tài sản hoặc bàn giao.",
+"Select lease for inventory":"Chọn hợp đồng thuê để quản lý tài sản",
+"Item / fixture":"Hạng mục / thiết bị",
+"Quantity":"Số lượng",
+"Move-in condition":"Tình trạng khi nhận nhà",
+"Notes / serial number":"Ghi chú / số sê-ri",
+"Add inventory item":"Thêm tài sản",
+"Item name is required.":"Vui lòng nhập tên tài sản.",
+"Inventory item added.":"Đã thêm tài sản.",
+"Update move-out condition":"Cập nhật tình trạng khi trả nhà",
+"Condition at move-out":"Tình trạng khi trả nhà",
+"Move-out notes":"Ghi chú khi trả nhà",
+"Update item":"Cập nhật tài sản",
+"Inventory condition updated.":"Đã cập nhật tình trạng tài sản.",
+"#### Handover reports":"#### Biên bản bàn giao",
+"Handover stage":"Giai đoạn bàn giao",
+"Handover date":"Ngày bàn giao",
+"Electricity meter reading":"Chỉ số công tơ điện",
+"Water meter reading":"Chỉ số đồng hồ nước",
+"Keys handed over":"Số chìa khóa đã bàn giao",
+"Condition notes / issues":"Ghi chú tình trạng / vấn đề",
+"Landlord acknowledges this report":"Chủ nhà xác nhận biên bản này",
+"Tenant acknowledges this report":"Người thuê xác nhận biên bản này",
+"Save handover report":"Lưu biên bản bàn giao",
+"Handover report saved.":"Đã lưu biên bản bàn giao.",
+"#### Renewal pipeline":"#### Quy trình gia hạn hợp đồng",
+"Lease to renew":"Hợp đồng cần gia hạn",
+"Proposed new end date":"Ngày kết thúc mới đề xuất",
+"Proposed monthly rent (VND)":"Tiền thuê hàng tháng đề xuất (VND)",
+"Renewal notes / revised terms":"Ghi chú gia hạn / điều khoản điều chỉnh",
+"Create renewal proposal":"Tạo đề xuất gia hạn",
+"The proposed end date must be later than the current lease expiry.":"Ngày kết thúc đề xuất phải sau ngày hết hạn hiện tại của hợp đồng.",
+"Renewal proposal created. The signed lease remains unchanged until a new contract is completed.":"Đã tạo đề xuất gia hạn. Hợp đồng đã ký vẫn giữ nguyên cho đến khi hoàn tất hợp đồng mới.",
+"#### Renewal decisions":"#### Quyết định gia hạn",
+"Select proposal":"Chọn đề xuất",
+"Update status":"Cập nhật trạng thái",
+"Update proposal status":"Cập nhật trạng thái đề xuất",
+"Renewal status updated. The original lease has not been silently overwritten.":"Đã cập nhật trạng thái gia hạn. Hợp đồng gốc không bị ghi đè.",
+"No renewal proposals yet.":"Chưa có đề xuất gia hạn.",
+"#### Financial report":"#### Báo cáo tài chính",
+"Report period":"Kỳ báo cáo",
+"This summary is based on recorded installments and payment entries. ":"Bản tổng hợp này dựa trên các kỳ thanh toán và khoản thanh toán đã ghi nhận. ",
+"#### Sepolia contract registry":"#### Sổ đăng ký hợp đồng Sepolia",
+"Anchor salted document commitments and verify immutable lease versions. ":"Ghi nhận mã cam kết tài liệu có muối và xác minh các phiên bản hợp đồng bất biến. ",
+"Import a generated lease draft to create its first immutable document version.":"Nhập bản dự thảo hợp đồng đã tạo để tạo phiên bản tài liệu bất biến đầu tiên.",
+"No imported lease versions are available for blockchain anchoring.":"Không có phiên bản hợp đồng đã nhập để ghi nhận lên blockchain.",
+"Lease to verify":"Hợp đồng cần xác minh",
+"Frozen version":"Phiên bản đã khóa",
+"On-chain commitment does not match the stored document version.":"Mã cam kết trên blockchain không khớp với phiên bản tài liệu đã lưu.",
+"This version has not been anchored on Sepolia yet.":"Phiên bản này chưa được ghi nhận trên Sepolia.",
+"Anchor / register this version on Sepolia":"Ghi nhận / đăng ký phiên bản này trên Sepolia",
+"This exact version is already anchored.":"Phiên bản này đã được ghi nhận.",
+"Version anchored on Sepolia.":"Đã ghi nhận phiên bản trên Sepolia.",
+"Could not submit the Sepolia transaction.":"Không thể gửi giao dịch lên Sepolia.",
+"#### Electronic signing":"#### Ký điện tử",
+"Signing provider":"Nhà cung cấp dịch vụ ký",
+"Configure DROPBOX_SIGN_API_KEY and DROPBOX_SIGN_WEBHOOK_URL in Streamlit Secrets.":"Cấu hình DROPBOX_SIGN_API_KEY và DROPBOX_SIGN_WEBHOOK_URL trong Streamlit Secrets.",
+"Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets. Direct PDF submission requires DocuSeal Pro API access.":"Cấu hình DOCUSEAL_API_KEY và DOCUSEAL_WEBHOOK_URL trong Streamlit Secrets. Gửi PDF trực tiếp yêu cầu quyền truy cập DocuSeal Pro API.",
+"Electronic signing requires authenticated Supabase storage. ":"Ký điện tử yêu cầu bộ lưu trữ Supabase đã xác thực. ",
+"Set DROPBOX_SIGN_CLIENT_ID so requests use the API app whose callback URL points to the webhook listener.":"Cấu hình DROPBOX_SIGN_CLIENT_ID để yêu cầu sử dụng API app có callback URL trỏ tới webhook listener.",
+"**Signer details**":"**Thông tin người ký**",
+"Landlord email address":"Email chủ nhà",
+"Tenant email address":"Email người thuê",
+"**Signing requests**":"**Yêu cầu ký**",
+"**Provider-verified signature events**":"**Sự kiện chữ ký đã được nhà cung cấp xác minh**",
+"Confirm both verified signatures and activate on-chain":"Xác nhận cả hai chữ ký đã xác minh và kích hoạt trên blockchain",
+"Both verified signatures are recorded. The lease is Active on Sepolia.":"Đã ghi nhận cả hai chữ ký được xác minh. Hợp đồng đang ở trạng thái Active trên Sepolia.",
+"Could not complete on-chain activation.":"Không thể hoàn tất kích hoạt trên blockchain.",
+"#### Private document copies":"#### Bản sao tài liệu riêng tư",
+"Private cloud documents are available only in authenticated Supabase mode.":"Tài liệu riêng tư trên đám mây chỉ khả dụng khi sử dụng Supabase đã xác thực.",
+"No private cloud document copies are saved for this version.":"Không có bản sao tài liệu riêng tư nào được lưu cho phiên bản này.",
+"Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, ":"Không xác định việc hoàn tất chỉ dựa trên tên nhập hoặc ô đánh dấu. HTTPS listener xác minh callback của nhà cung cấp đã chọn, "
+}
+
+
 def _id() -> str:
     return uuid4().hex
 
@@ -254,8 +377,10 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
 
 def render_landlord_admin(store, language: str = "EN") -> None:
     """Render property, rent, deposit, inventory, handover and renewal management."""
-    def t(english: str, vietnamese: str) -> str:
-        return vietnamese if str(language).upper() == "VN" else english
+    def t(english: str, vietnamese: str | None = None) -> str:
+        if str(language).upper() != "VN":
+            return english
+        return vietnamese if vietnamese is not None else ADMIN_VI_TRANSLATIONS.get(english, english)
     today = date.today()
     properties = store.list_records("properties")
     leases = store.list_records("leases")
@@ -401,9 +526,9 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 save_property = st.form_submit_button(t("Save property", "Lưu bất động sản"), type="primary")
             if save_property:
                 if not prop_address.strip():
-                    st.error("Property address is required.")
+                    st.error(t("Property address is required."))
                 elif any(x.get("address", "").strip().casefold() == prop_address.strip().casefold() for x in properties):
-                    st.error("A property with this address already exists.")
+                    st.error(t("A property with this address already exists."))
                 else:
                     store.save_record("properties", {
                         "id": _id(),
@@ -415,34 +540,34 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         "notes": prop_notes.strip(),
                         "created_at": datetime.now().isoformat(timespec="seconds"),
                     })
-                    st.success("Property saved.")
+                    st.success(t("Property saved."))
                     st.rerun()
 
         if properties:
             st.markdown(t("#### Add a lease to a property", "#### Thêm hợp đồng thuê cho bất động sản"))
             with st.form("landlord_add_lease_form"):
                 property_id = st.selectbox(
-                    "Property",
+                    t("Property"),
                     options=[x["id"] for x in properties],
                     format_func=lambda value: properties_by_id[value].get("name") or properties_by_id[value].get("address", ""),
                 )
-                tenant_name = st.text_input("Tenant full name")
-                tenant_contact = st.text_input("Tenant email / phone (optional)")
+                tenant_name = st.text_input(t("Tenant full name"))
+                tenant_contact = st.text_input(t("Tenant email / phone (optional)"))
                 c1, c2 = st.columns(2)
                 with c1:
-                    lease_start = st.date_input("Lease start", value=today, key="admin_lease_start")
-                    monthly_rent = st.number_input("Monthly rent (VND)", min_value=0, value=10_000_000, step=500_000)
-                    deposit_amount = st.number_input("Agreed security deposit (VND)", min_value=0, value=20_000_000, step=500_000)
+                    lease_start = st.date_input(t("Lease start"), value=today, key="admin_lease_start")
+                    monthly_rent = st.number_input(t("Monthly rent (VND)"), min_value=0, value=10_000_000, step=500_000)
+                    deposit_amount = st.number_input(t("Agreed security deposit (VND)"), min_value=0, value=20_000_000, step=500_000)
                 with c2:
-                    lease_end = st.date_input("Lease end", value=date(today.year + 1, today.month, today.day), key="admin_lease_end")
-                    payment_day = st.number_input("Rent due day", min_value=1, max_value=28, value=5)
-                    payment_method = st.selectbox("Payment method", ["Bank transfer", "Cash", "Other"])
-                create_lease = st.form_submit_button("Create lease and rent schedule", type="primary")
+                    lease_end = st.date_input(t("Lease end"), value=date(today.year + 1, today.month, today.day), key="admin_lease_end")
+                    payment_day = st.number_input(t("Rent due day"), min_value=1, max_value=28, value=5)
+                    payment_method = st.selectbox(t("Payment method"), ["Bank transfer", "Cash", "Other"])
+                create_lease = st.form_submit_button(t("Create lease and rent schedule"), type="primary")
             if create_lease:
                 if not tenant_name.strip():
-                    st.error("Tenant name is required.")
+                    st.error(t("Tenant name is required."))
                 elif lease_end < lease_start:
-                    st.error("Lease end date must be on or after its start date.")
+                    st.error(t("Lease end date must be on or after its start date."))
                 else:
                     lease = {
                         "id": _id(),
@@ -464,29 +589,29 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     store.save_record("leases", lease)
                     for installment in build_rent_schedule(lease):
                         store.save_record("rent_installments", installment)
-                    st.success("Lease and monthly rent schedule created.")
+                    st.success(t("Lease and monthly rent schedule created."))
                     st.rerun()
 
         if properties:
             st.markdown(t("#### Property records", "#### Hồ sơ bất động sản"))
             property_to_remove = st.selectbox(
-                "Select a vacant property to remove",
+                t("Select a vacant property to remove"),
                 options=[""] + [x["id"] for x in properties if not any(l.get("property_id") == x["id"] for l in leases)],
                 format_func=lambda value: "Choose a property" if not value else properties_by_id[value].get("name", properties_by_id[value].get("address", "")),
                 key="remove_vacant_property",
             )
-            if property_to_remove and st.button("Delete selected vacant property", key="delete_vacant_property"):
+            if property_to_remove and st.button(t("Delete selected vacant property"), key="delete_vacant_property"):
                 store.delete_record("properties", property_to_remove)
-                st.success("Property deleted.")
+                st.success(t("Property deleted."))
                 st.rerun()
 
     with finance_tab:
         st.markdown(t("#### Rent collection", "#### Thu tiền thuê"))
         if not leases:
-            st.info("Add a property and lease first.")
+            st.info(t("Add a property and lease first."))
         else:
             selected_lease_id = st.selectbox(
-                "Select lease",
+                t("Select lease"),
                 options=[x["id"] for x in leases],
                 format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
                 key="finance_selected_lease",
@@ -502,13 +627,13 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 reverse=True,
             )
             if not lease_installments:
-                if st.button("Generate missing rent schedule", key="generate_rent_schedule"):
+                if st.button(t("Generate missing rent schedule"), key="generate_rent_schedule"):
                     for item in build_rent_schedule(selected_lease):
                         store.save_record("rent_installments", item)
-                    st.success("Rent schedule created.")
+                    st.success(t("Rent schedule created."))
                     st.rerun()
 
-            st.markdown("##### Installment ledger")
+            st.markdown(t("##### Installment ledger"))
             installment_rows = [{
                 "Period": x.get("period"),
                 "Due date": x.get("due_date"),
@@ -524,10 +649,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 if int(x.get("amount_paid", 0) or 0) < int(x.get("amount_due", 0) or 0)
             ]
             if unpaid:
-                with st.expander("Record a rent payment", expanded=True):
+                with st.expander(t("Record a rent payment"), expanded=True):
                     with st.form("record_rent_transaction_form"):
                         installment_id = st.selectbox(
-                            "Installment",
+                            t("Installment"),
                             options=[x["id"] for x in unpaid],
                             format_func=lambda value: (
                                 f"{next(x['period'] for x in unpaid if x['id'] == value)} · "
@@ -536,11 +661,11 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         )
                         installment = next(x for x in unpaid if x["id"] == installment_id)
                         balance = int(installment["amount_due"]) - int(installment.get("amount_paid", 0))
-                        amount_received = st.number_input("Amount received (VND)", min_value=1, max_value=max(1, balance), value=max(1, balance), step=100_000)
-                        paid_date = st.date_input("Payment date", value=today)
-                        payment_method_record = st.selectbox("Received by", ["Bank transfer", "Cash", "Other"])
-                        payment_reference = st.text_input("Transaction reference / note")
-                        save_payment = st.form_submit_button("Record payment", type="primary")
+                        amount_received = st.number_input(t("Amount received (VND)"), min_value=1, max_value=max(1, balance), value=max(1, balance), step=100_000)
+                        paid_date = st.date_input(t("Payment date"), value=today)
+                        payment_method_record = st.selectbox(t("Received by"), ["Bank transfer", "Cash", "Other"])
+                        payment_reference = st.text_input(t("Transaction reference / note"))
+                        save_payment = st.form_submit_button(t("Record payment"), type="primary")
                     if save_payment:
                         transaction = {
                             "id": _id(),
@@ -557,10 +682,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         installment["amount_paid"] = int(installment.get("amount_paid", 0)) + int(amount_received)
                         installment["status"] = "Paid" if installment["amount_paid"] >= int(installment["amount_due"]) else "Partial"
                         store.save_record("rent_installments", installment)
-                        st.success("Rent payment recorded.")
+                        st.success(t("Rent payment recorded."))
                         st.rerun()
 
-            st.markdown("##### Payment history")
+            st.markdown(t("##### Payment history"))
             _display_table([{
                 "Date": x.get("paid_date"),
                 "Period": x.get("period"),
@@ -570,7 +695,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             } for x in lease_transactions], "No rent payments recorded yet.")
 
             st.divider()
-            st.markdown("#### Security deposit ledger")
+            st.markdown(t("#### Security deposit ledger"))
             deposit = _deposit_totals(selected_lease_id, deposit_transactions)
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Agreed deposit", _money(selected_lease.get("security_deposit", 0)))
@@ -579,16 +704,16 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             c4.metric("Held balance", _money(deposit["held"]))
 
             with st.form("record_deposit_transaction_form"):
-                direction = st.selectbox("Deposit transaction", ["Received", "Refunded", "Deduction"])
-                deposit_amount_input = st.number_input("Amount (VND)", min_value=1, value=1, step=100_000)
-                deposit_date = st.date_input("Transaction date", value=today, key="deposit_transaction_date")
-                deposit_note = st.text_input("Reason / reference")
-                save_deposit = st.form_submit_button("Save deposit transaction")
+                direction = st.selectbox(t("Deposit transaction"), ["Received", "Refunded", "Deduction"])
+                deposit_amount_input = st.number_input(t("Amount (VND)"), min_value=1, value=1, step=100_000)
+                deposit_date = st.date_input(t("Transaction date"), value=today, key="deposit_transaction_date")
+                deposit_note = st.text_input(t("Reason / reference"))
+                save_deposit = st.form_submit_button(t("Save deposit transaction"))
             if save_deposit:
                 if direction in ("Refunded", "Deduction") and int(deposit_amount_input) > deposit["held"]:
-                    st.error("Refund or deduction cannot exceed the deposit currently held.")
+                    st.error(t("Refund or deduction cannot exceed the deposit currently held."))
                 elif direction == "Received" and deposit["received"] + int(deposit_amount_input) > int(selected_lease.get("security_deposit", 0)):
-                    st.error("Received deposit cannot exceed the agreed security deposit.")
+                    st.error(t("Received deposit cannot exceed the agreed security deposit."))
                 else:
                     store.save_record("deposit_transactions", {
                         "id": _id(),
@@ -599,7 +724,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         "note": deposit_note.strip(),
                         "created_at": datetime.now().isoformat(timespec="seconds"),
                     })
-                    st.success("Deposit transaction recorded.")
+                    st.success(t("Deposit transaction recorded."))
                     st.rerun()
 
             deposit_rows = [{
@@ -611,12 +736,12 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             _display_table(deposit_rows, "No deposit transactions recorded.")
 
     with inventory_tab:
-        st.markdown("#### Move-in / move-out inventory")
+        st.markdown(t("#### Move-in / move-out inventory"))
         if not leases:
-            st.info("Create a lease before recording inventory or handover.")
+            st.info(t("Create a lease before recording inventory or handover."))
         else:
             selected_lease_id = st.selectbox(
-                "Select lease for inventory",
+                t("Select lease for inventory"),
                 options=[x["id"] for x in leases],
                 format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
                 key="inventory_selected_lease",
@@ -625,15 +750,15 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             with st.form("add_inventory_item_form"):
                 c1, c2 = st.columns(2)
                 with c1:
-                    item_name = st.text_input("Item / fixture")
-                    item_quantity = st.number_input("Quantity", min_value=1, max_value=1000, value=1)
+                    item_name = st.text_input(t("Item / fixture"))
+                    item_quantity = st.number_input(t("Quantity"), min_value=1, max_value=1000, value=1)
                 with c2:
-                    condition_in = st.selectbox("Move-in condition", ["New", "Good", "Fair", "Damaged", "Not tested"])
-                    item_notes = st.text_area("Notes / serial number")
-                add_item = st.form_submit_button("Add inventory item")
+                    condition_in = st.selectbox(t("Move-in condition"), ["New", "Good", "Fair", "Damaged", "Not tested"])
+                    item_notes = st.text_area(t("Notes / serial number"))
+                add_item = st.form_submit_button(t("Add inventory item"))
             if add_item:
                 if not item_name.strip():
-                    st.error("Item name is required.")
+                    st.error(t("Item name is required."))
                 else:
                     store.save_record("inventory_items", {
                         "id": _id(),
@@ -645,7 +770,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         "notes": item_notes.strip(),
                         "created_at": datetime.now().isoformat(timespec="seconds"),
                     })
-                    st.success("Inventory item added.")
+                    st.success(t("Inventory item added."))
                     st.rerun()
 
             _display_table([{
@@ -660,38 +785,38 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 item_ids = [x["id"] for x in lease_inventory]
                 with st.form("update_inventory_condition_form"):
                     item_id = st.selectbox(
-                        "Update move-out condition",
+                        t("Update move-out condition"),
                         options=item_ids,
                         format_func=lambda value: next(x["item_name"] for x in lease_inventory if x["id"] == value),
                     )
-                    condition_out = st.selectbox("Condition at move-out", ["Good", "Fair", "Damaged", "Missing", "Not inspected"])
-                    update_item_notes = st.text_input("Move-out notes")
-                    update_item = st.form_submit_button("Update item")
+                    condition_out = st.selectbox(t("Condition at move-out"), ["Good", "Fair", "Damaged", "Missing", "Not inspected"])
+                    update_item_notes = st.text_input(t("Move-out notes"))
+                    update_item = st.form_submit_button(t("Update item"))
                 if update_item:
                     item = next(x for x in lease_inventory if x["id"] == item_id)
                     item["condition_out"] = condition_out
                     if update_item_notes.strip():
                         item["notes"] = (item.get("notes", "") + " | Move-out: " + update_item_notes.strip()).strip(" |")
                     store.save_record("inventory_items", item)
-                    st.success("Inventory condition updated.")
+                    st.success(t("Inventory condition updated."))
                     st.rerun()
 
             st.divider()
-            st.markdown("#### Handover reports")
+            st.markdown(t("#### Handover reports"))
             with st.form("add_handover_form"):
-                handover_stage = st.selectbox("Handover stage", ["Check-in", "Check-out"])
-                handover_date = st.date_input("Handover date", value=today, key="admin_handover_date")
+                handover_stage = st.selectbox(t("Handover stage"), ["Check-in", "Check-out"])
+                handover_date = st.date_input(t("Handover date"), value=today, key="admin_handover_date")
                 c1, c2, c3 = st.columns(3)
                 with c1:
-                    electricity_reading = st.text_input("Electricity meter reading")
+                    electricity_reading = st.text_input(t("Electricity meter reading"))
                 with c2:
-                    water_reading = st.text_input("Water meter reading")
+                    water_reading = st.text_input(t("Water meter reading"))
                 with c3:
-                    key_count = st.number_input("Keys handed over", min_value=0, max_value=100, value=0)
-                handover_notes = st.text_area("Condition notes / issues")
-                landlord_ack = st.checkbox("Landlord acknowledges this report")
-                tenant_ack = st.checkbox("Tenant acknowledges this report")
-                save_handover = st.form_submit_button("Save handover report")
+                    key_count = st.number_input(t("Keys handed over"), min_value=0, max_value=100, value=0)
+                handover_notes = st.text_area(t("Condition notes / issues"))
+                landlord_ack = st.checkbox(t("Landlord acknowledges this report"))
+                tenant_ack = st.checkbox(t("Tenant acknowledges this report"))
+                save_handover = st.form_submit_button(t("Save handover report"))
             if save_handover:
                 handover = {
                     "id": _id(),
@@ -708,7 +833,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     "created_at": datetime.now().isoformat(timespec="seconds"),
                 }
                 store.save_record("handovers", handover)
-                st.success("Handover report saved.")
+                st.success(t("Handover report saved."))
                 st.rerun()
 
             related_handovers = sorted(
@@ -727,7 +852,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             } for x in related_handovers], "No handover reports recorded.")
 
     with renewal_tab:
-        st.markdown("#### Renewal pipeline")
+        st.markdown(t("#### Renewal pipeline"))
         expiring = []
         for lease in leases:
             try:
@@ -748,7 +873,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
         if leases:
             with st.form("create_renewal_proposal_form"):
                 renewal_lease_id = st.selectbox(
-                    "Lease to renew",
+                    t("Lease to renew"),
                     options=[x["id"] for x in leases],
                     format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
                 )
@@ -757,18 +882,18 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     default_new_end = _as_date(source_lease["end_date"]) + timedelta(days=365)
                 except (KeyError, ValueError):
                     default_new_end = today + timedelta(days=365)
-                proposed_end = st.date_input("Proposed new end date", value=default_new_end, key="renewal_end_date")
+                proposed_end = st.date_input(t("Proposed new end date"), value=default_new_end, key="renewal_end_date")
                 proposed_rent = st.number_input(
-                    "Proposed monthly rent (VND)",
+                    t("Proposed monthly rent (VND)"),
                     min_value=0,
                     value=int(source_lease.get("monthly_rent", 0) or 0),
                     step=500_000,
                 )
-                renewal_notes = st.text_area("Renewal notes / revised terms")
-                submit_renewal = st.form_submit_button("Create renewal proposal", type="primary")
+                renewal_notes = st.text_area(t("Renewal notes / revised terms"))
+                submit_renewal = st.form_submit_button(t("Create renewal proposal"), type="primary")
             if submit_renewal:
                 if proposed_end <= _as_date(source_lease["end_date"]):
-                    st.error("The proposed end date must be later than the current lease expiry.")
+                    st.error(t("The proposed end date must be later than the current lease expiry."))
                 else:
                     store.save_record("renewals", {
                         "id": _id(),
@@ -779,10 +904,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         "status": "Proposed",
                         "created_at": datetime.now().isoformat(timespec="seconds"),
                     })
-                    st.success("Renewal proposal created. The signed lease remains unchanged until a new contract is completed.")
+                    st.success(t("Renewal proposal created. The signed lease remains unchanged until a new contract is completed."))
                     st.rerun()
 
-        st.markdown("#### Renewal decisions")
+        st.markdown(t("#### Renewal decisions"))
         if renewals:
             renewal_rows = [{
                 "Lease": _lease_label(leases_by_id.get(x.get("lease_id"), {}), properties_by_id),
@@ -794,7 +919,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             st.dataframe(renewal_rows, use_container_width=True, hide_index=True)
             with st.form("update_renewal_status_form"):
                 renewal_id = st.selectbox(
-                    "Select proposal",
+                    t("Select proposal"),
                     options=[x["id"] for x in renewals],
                     format_func=lambda value: next(
                         f"{x.get('proposed_end_date')} · {_money(x.get('proposed_monthly_rent', 0))}"
@@ -802,24 +927,24 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     ),
                 )
                 renewal_status = st.selectbox(
-                    "Update status",
+                    t("Update status"),
                     ["Proposed", "Accepted - new contract required", "Declined", "Converted to new contract"],
                 )
-                save_renewal_status = st.form_submit_button("Update proposal status")
+                save_renewal_status = st.form_submit_button(t("Update proposal status"))
             if save_renewal_status:
                 renewal = next(x for x in renewals if x["id"] == renewal_id)
                 renewal["status"] = renewal_status
                 renewal["updated_at"] = datetime.now().isoformat(timespec="seconds")
                 store.save_record("renewals", renewal)
-                st.success("Renewal status updated. The original lease has not been silently overwritten.")
+                st.success(t("Renewal status updated. The original lease has not been silently overwritten."))
                 st.rerun()
         else:
-            st.info("No renewal proposals yet.")
+            st.info(t("No renewal proposals yet."))
 
         st.divider()
-        st.markdown("#### Financial report")
+        st.markdown(t("#### Financial report"))
         period = st.selectbox(
-            "Report period",
+            t("Report period"),
             ["Current month", "Last 3 months", "Current year", "All time"],
             key="admin_financial_period",
         )
@@ -851,15 +976,15 @@ def render_landlord_admin(store, language: str = "EN") -> None:
         report_cols[1].metric("Rent collected", _money(collected))
         report_cols[2].metric("Scheduled less collected", _money(outstanding_period))
         st.caption(
-            "This summary is based on recorded installments and payment entries. "
+            t("This summary is based on recorded installments and payment entries. ")
             "It is an operational report, not an accounting or tax statement."
         )
 
 
     with blockchain_tab:
-        st.markdown("#### Sepolia contract registry")
+        st.markdown(t("#### Sepolia contract registry"))
         st.caption(
-            "Anchor salted document commitments and verify immutable lease versions. "
+            t("Anchor salted document commitments and verify immutable lease versions. ")
             "The blockchain receives opaque IDs and hashes only — never names, addresses, rent or documents."
         )
         try:
@@ -875,14 +1000,14 @@ def render_landlord_admin(store, language: str = "EN") -> None:
         except ChainConfigurationError as exc:
             chain = None
             st.info(
-                "Blockchain connection is not configured yet. Add SEPOLIA_RPC_URL and "
+                t("Blockchain connection is not configured yet. Add SEPOLIA_RPC_URL and ")
                 "LEASE_REGISTRY_ADDRESS after deploying contracts/src/LeaseRegistry.sol."
             )
             st.caption(str(exc))
 
         lease_version_records = store.list_records("lease_versions")
         if not leases or not lease_version_records:
-            st.info("Import a generated lease draft to create its first immutable document version.")
+            st.info(t("Import a generated lease draft to create its first immutable document version."))
         else:
             version_map = {}
             for version_record in lease_version_records:
@@ -890,10 +1015,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     version_map.setdefault(version_record["lease_id"], []).append(version_record)
             available_lease_ids = [lease_id for lease_id in version_map if lease_id in leases_by_id]
             if not available_lease_ids:
-                st.info("No imported lease versions are available for blockchain anchoring.")
+                st.info(t("No imported lease versions are available for blockchain anchoring."))
             else:
                 selected_chain_lease = st.selectbox(
-                    "Lease to verify",
+                    t("Lease to verify"),
                     options=available_lease_ids,
                     format_func=lambda value: _lease_label(leases_by_id[value], properties_by_id),
                     key="chain_selected_lease",
@@ -903,7 +1028,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     key=lambda item: int(item.get("version", 0)),
                 )
                 selected_version_number = st.selectbox(
-                    "Frozen version",
+                    t("Frozen version"),
                     options=[int(item.get("version", 1)) for item in selected_versions],
                     key="chain_selected_version",
                 )
@@ -925,19 +1050,19 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                                     f"Version {selected_version_number} commitment matches the Sepolia registry."
                                 )
                             else:
-                                st.error("On-chain commitment does not match the stored document version.")
+                                st.error(t("On-chain commitment does not match the stored document version."))
                             if chain_lease.get("exists"):
                                 st.caption(
                                     f"On-chain status: {chain_lease['status']} · "
                                     f"Latest version: {chain_lease['latest_version']}"
                                 )
                         else:
-                            st.info("This version has not been anchored on Sepolia yet.")
+                            st.info(t("This version has not been anchored on Sepolia yet."))
                     except Exception as exc:
                         st.warning(f"Could not read the registry record: {exc}")
 
                     if st.button(
-                        "Anchor / register this version on Sepolia",
+                        t("Anchor / register this version on Sepolia"),
                         type="primary",
                         key="anchor_selected_lease_version",
                     ):
@@ -953,7 +1078,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                                     raise SignatureWorkflowError(
                                         "A different commitment is already registered for this version."
                                     )
-                                st.success("This exact version is already anchored.")
+                                st.success(t("This exact version is already anchored."))
                             else:
                                 if not current.get("exists") and selected_version_number != 1:
                                     raise SignatureWorkflowError("A lease must anchor version 1 first.")
@@ -978,19 +1103,19 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                                     "status": "Anchored",
                                     "created_at": datetime.now().isoformat(timespec="seconds"),
                                 })
-                                st.success("Version anchored on Sepolia.")
+                                st.success(t("Version anchored on Sepolia."))
                                 st.markdown(f"[View transaction]({receipt['explorer_url']})")
                                 st.rerun()
                         except (ChainConfigurationError, ChainTransactionError, SignatureWorkflowError, ValueError) as exc:
                             st.error(str(exc))
                         except Exception as exc:
-                            st.error("Could not submit the Sepolia transaction.")
+                            st.error(t("Could not submit the Sepolia transaction."))
                             st.code(str(exc))
 
                 st.divider()
-                st.markdown("#### Electronic signing")
+                st.markdown(t("#### Electronic signing"))
                 st.caption(
-                    "Plan A: Dropbox Sign. Plan B: DocuSeal. Both send the same frozen PDF "
+                    t("Plan A: Dropbox Sign. Plan B: DocuSeal. Both send the same frozen PDF ")
                     "to the landlord first and the tenant second. A lease is not activated "
                     "until both provider-verified signatures match this exact Sepolia-anchored version."
                 )
@@ -1003,7 +1128,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     return str(value or os.getenv(name, "")).strip()
 
                 provider_choice = st.selectbox(
-                    "Signing provider",
+                    t("Signing provider"),
                     ["Dropbox Sign (Plan A)", "DocuSeal (Plan B)"],
                     key="lease_signing_provider",
                 )
@@ -1017,18 +1142,18 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         provider_key,
                         test_mode=_read_secret("DROPBOX_SIGN_TEST_MODE").lower() in {"1", "true", "yes", "on"},
                     ) if provider_key else None
-                    st.caption("Configure DROPBOX_SIGN_API_KEY and DROPBOX_SIGN_WEBHOOK_URL in Streamlit Secrets.")
+                    st.caption(t("Configure DROPBOX_SIGN_API_KEY and DROPBOX_SIGN_WEBHOOK_URL in Streamlit Secrets."))
                 else:
                     provider_name = "DocuSeal"
                     provider_id_field = "docuseal_submission_id"
                     provider_key = _read_secret("DOCUSEAL_API_KEY")
                     webhook_url = _read_secret("DOCUSEAL_WEBHOOK_URL")
                     provider_client = DocuSealClient(provider_key) if provider_key else None
-                    st.caption("Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets. Direct PDF submission requires DocuSeal Pro API access.")
+                    st.caption(t("Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets. Direct PDF submission requires DocuSeal Pro API access."))
 
                 if not getattr(store, "is_cloud_persistent", False):
                     st.warning(
-                        "Electronic signing requires authenticated Supabase storage. "
+                        t("Electronic signing requires authenticated Supabase storage. ")
                         "Local SQLite demo records cannot receive durable provider callbacks or private signed-document storage."
                     )
                 elif not provider_client:
@@ -1036,7 +1161,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 elif not webhook_url.startswith("https://"):
                     st.info(f"Set the public HTTPS webhook URL for {provider_name} before sending.")
                 elif provider_name == "Dropbox Sign" and not dropbox_client_id:
-                    st.info("Set DROPBOX_SIGN_CLIENT_ID so requests use the API app whose callback URL points to the webhook listener.")
+                    st.info(t("Set DROPBOX_SIGN_CLIENT_ID so requests use the API app whose callback URL points to the webhook listener."))
                 else:
                     selected_lease_record = leases_by_id[selected_chain_lease]
                     existing_requests = [
@@ -1062,9 +1187,9 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                             )
                     else:
                         with st.form(f"send_{provider_name.lower().replace(' ', '_')}_lease"):
-                            st.markdown("**Signer details**")
-                            landlord_email = st.text_input("Landlord email address", placeholder="landlord@example.com")
-                            tenant_email = st.text_input("Tenant email address", placeholder="tenant@example.com")
+                            st.markdown(t("**Signer details**"))
+                            landlord_email = st.text_input(t("Landlord email address"), placeholder="landlord@example.com")
+                            tenant_email = st.text_input(t("Tenant email address"), placeholder="tenant@example.com")
                             send_for_signature = st.form_submit_button(
                                 f"Send lease via {provider_name}", type="primary"
                             )
@@ -1145,7 +1270,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     if item.get("lease_id") == selected_chain_lease
                     and int(item.get("version", 0)) == selected_version_number
                 ]
-                st.markdown("**Signing requests**")
+                st.markdown(t("**Signing requests**"))
                 _display_table([{
                     "Role": item.get("party_role"),
                     "Email": item.get("signer_email"),
@@ -1159,7 +1284,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     if item.get("lease_id") == selected_chain_lease
                     and int(item.get("version", 0)) == selected_version_number
                 ]
-                st.markdown("**Provider-verified signature events**")
+                st.markdown(t("**Provider-verified signature events**"))
                 _display_table([{
                     "Role": item.get("party_role"),
                     "Provider": item.get("provider"),
@@ -1174,7 +1299,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 }
                 if chain and verified_roles == {"landlord", "tenant"}:
                     if st.button(
-                        "Confirm both verified signatures and activate on-chain",
+                        t("Confirm both verified signatures and activate on-chain"),
                         type="primary",
                         key="activate_lease_on_chain",
                     ):
@@ -1186,16 +1311,16 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                                 selected_chain_lease,
                                 selected_version_number,
                             )
-                            st.success("Both verified signatures are recorded. The lease is Active on Sepolia.")
+                            st.success(t("Both verified signatures are recorded. The lease is Active on Sepolia."))
                             st.json(activation)
                             st.rerun()
                         except (ChainConfigurationError, ChainTransactionError, SignatureWorkflowError, ValueError) as exc:
                             st.error(str(exc))
                         except Exception as exc:
-                            st.error("Could not complete on-chain activation.")
+                            st.error(t("Could not complete on-chain activation."))
                             st.caption(str(exc))
 
-                st.markdown("#### Private document copies")
+                st.markdown(t("#### Private document copies"))
                 artifacts = [
                     item for item in store.list_records("document_artifacts")
                     if item.get("lease_id") == selected_chain_lease
@@ -1217,11 +1342,11 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                         except Exception as exc:
                             st.warning(f"Could not create a private download link: {exc}")
                 elif artifacts:
-                    st.caption("Private cloud documents are available only in authenticated Supabase mode.")
+                    st.caption(t("Private cloud documents are available only in authenticated Supabase mode."))
                 else:
-                    st.caption("No private cloud document copies are saved for this version.")
+                    st.caption(t("No private cloud document copies are saved for this version."))
 
                 st.info(
-                    "Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, "
+                    t("Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, ")
                     "checks both signer identities and the completed artifact, and stores evidence privately before blockchain activation."
                 )
