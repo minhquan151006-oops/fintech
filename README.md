@@ -12,7 +12,7 @@ LEASE SMART is a Streamlit application for drafting and managing residential lea
 - Required-field and date/value validation.
 - Calendar-month rent schedule with partial-month proration by occupied days.
 - Off-chain SHA-256 digest and a salted version commitment.
-- TXT, bilingual DOCX and bilingual PDF downloads.
+- TXT draft plus separate Vietnamese and English DOCX/PDF downloads. Each language-specific file uses the same saved lease data and version commitment; free-text fields are kept as entered and are not automatically translated.
 
 ### Landlord Admin
 
@@ -39,6 +39,14 @@ LEASE SMART is a Streamlit application for drafting and managing residential lea
 - Owner-scoped database records through RLS.
 - Private storage buckets for lease documents, signature evidence, property media, handover evidence and payment receipts.
 - Short-lived signed download URLs.
+
+### Languages and contract exports
+
+- Use the `EN / VN` language switch at the top of the Streamlit app to change the main Contract Builder, preview/download, AI assistant and landlord workspace navigation.
+- In **Preview & download**, download four separate files: Vietnamese DOCX, Vietnamese PDF, English DOCX and English PDF.
+- Both language versions are generated from the same validated `LeaseContract` data and carry the same immutable document version and commitment.
+- Names, addresses, property descriptions, payment methods, utilities, maintenance text, governing-law text and additional terms are copied exactly as entered. The app does not automatically translate free-text fields; enter those fields in the target language when producing a polished language-specific contract.
+- The combined bilingual PDF/DOCX builders remain in place for compatibility with the existing Landlord Admin signature workflow.
 
 ### AI Lease Assistant
 
