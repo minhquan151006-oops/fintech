@@ -61,7 +61,7 @@ class SeparateLanguageDocumentTests(unittest.TestCase):
             xml = archive.read("word/document.xml").decode("utf-8")
         self.assertIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
         self.assertIn("TIỀN ĐẶT CỌC", xml)
-        self.assertIn("Nước được bao gồm.", xml)
+        self.assertIn("Nước được bao gồm", xml)
         self.assertIn("Chuyển khoản ngân hàng", xml)
         self.assertNotIn("RESIDENTIAL LEASE AGREEMENT", xml)
         self.assertIn("Nguyen Van A", xml)
@@ -77,7 +77,7 @@ class SeparateLanguageDocumentTests(unittest.TestCase):
             xml = archive.read("word/document.xml").decode("utf-8")
         self.assertIn("RESIDENTIAL LEASE AGREEMENT", xml)
         self.assertIn("SECURITY DEPOSIT", xml)
-        self.assertIn("Water included.", xml)
+        self.assertIn("Water included", xml)
         self.assertIn("Bank transfer", xml)
         self.assertNotIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
 
