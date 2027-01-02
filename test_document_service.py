@@ -1,7 +1,9 @@
 import unittest
 from datetime import date
 
-from document_service import (\n    build_bilingual_docx, build_bilingual_pdf, build_lease_docx, build_lease_pdf,\n)
+from document_service import (
+    build_bilingual_docx, build_bilingual_pdf, build_lease_docx, build_lease_pdf,
+)
 from document_versioning import create_document_version
 from lease_contract import LeaseContract
 
