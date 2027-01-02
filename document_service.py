@@ -71,7 +71,7 @@ def _sections(contract: LeaseContract) -> list[tuple[str, str, str, str]]:
             "9. Governing law",
             "9. Luật áp dụng",
             contract.governing_law,
-            "Pháp luật áp dụng: " + governing_law,
+            "Pháp luật áp dụng: " + contract.governing_law,
         ),
     ]
 
