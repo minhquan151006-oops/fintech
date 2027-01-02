@@ -339,3 +339,354 @@ def build_bilingual_pdf(contract: LeaseContract, document_version: dict | None =
     )
     doc.build(story)
     return output.getvalue()
+
+
+
+def _single_language_content(contract: LeaseContract, language: str) -> dict:
+    """Build one-language labels and clause text without translating user-entered fields."""
+    lang = str(language or "en").strip().lower()
+    if lang in {"vi", "vn", "vietnamese"}:
+        schedule = "; ".join(
+            f"{row['period']}: {_vnd(row['amount_due'])}"
+            for row in contract.rent_breakdown()
+        )
+        return {
+            "language": "vi",
+            "title": "HỢP ĐỒNG THUÊ NHÀ Ở",
+            "subtitle": "BẢN TIẾNG VIỆT · DỰ THẢO ĐỂ RÀ SOÁT",
+            "version": "Phiên bản",
+            "commitment": "Mã cam kết",
+            "hash": "Mã băm SHA-256 ngoài chuỗi",
+            "parties": "THÔNG TIN CÁC BÊN",
+            "party_headers": ["Vai trò", "Họ và tên", "CCCD / Hộ chiếu", "Địa chỉ"],
+            "landlord": "BÊN CHO THUÊ",
+            "tenant": "BÊN THUÊ",
+            "terms": "ĐIỀU KHOẢN THUÊ",
+            "sections": [
+                ("1. TÀI SẢN CHO THUÊ",
+                 f"Địa chỉ nhà cho thuê: {contract.property_address}. Mô tả: {contract.property_description or 'Chưa cung cấp'}."),
+                ("2. THỜI HẠN THUÊ",
+                 f"Thời hạn thuê bắt đầu ngày {contract.start_date.strftime('%d/%m/%Y')} và kết thúc ngày {contract.end_date.strftime('%d/%m/%Y')}. Tiền thuê của tháng không trọn vẹn được tính theo số ngày thuê thực tế trên tổng số ngày của tháng dương lịch."),
+                ("3. TIỀN THUÊ VÀ THANH TOÁN",
+                 f"Tiền thuê hàng tháng: {_vnd(contract.monthly_rent)}. Tổng tiền thuê dự kiến trong thời hạn nêu trên: {_vnd(contract.estimated_total_rent())}. Tiền thuê đến hạn vào ngày {contract.payment_day} hàng tháng và được thanh toán bằng hình thức: {contract.payment_method}. Lịch tiền thuê theo tháng dương lịch: {schedule}."),
+                ("4. TIỀN ĐẶT CỌC",
+                 f"Tiền đặt cọc theo thỏa thuận là {_vnd(contract.security_deposit)}. Mọi khoản khấu trừ hoặc hoàn trả tiền đặt cọc cần được ghi nhận bằng chứng từ và thực hiện theo thỏa thuận của các bên cùng quy định pháp luật áp dụng."),
+                ("5. TIỆN ÍCH VÀ DỊCH VỤ",
+                 contract.utilities_included or "Không bao gồm tiện ích hoặc dịch vụ nào, trừ khi các bên có thỏa thuận khác bằng văn bản."),
+                ("6. BẢO TRÌ VÀ SỬA CHỮA",
+                 contract.maintenance_responsibility or "Trách nhiệm bảo trì và sửa chữa do các bên thống nhất bằng văn bản."),
+                ("7. THÔNG BÁO VÀ CHẤM DỨT HỢP ĐỒNG",
+                 f"Thời hạn thông báo theo thỏa thuận là {contract.notice_days} ngày, phù hợp với hợp đồng và quy định pháp luật áp dụng."),
+                ("8. ĐIỀU KHOẢN BỔ SUNG",
+                 contract.special_terms.strip() or "Không có."),
+                ("9. LUẬT ÁP DỤNG",
+                 "Pháp luật áp dụng: " + contract.governing_law),
+            ],
+            "acknowledgement": (
+                "Các bên xác nhận đã đọc, hiểu và xem xét các điều khoản của phiên bản hợp đồng này. "
+                "Các bên sẽ ký bản cuối cùng hoặc sử dụng phương thức chữ ký điện tử phù hợp."
+            ),
+            "signature": "Chữ ký",
+            "date": "Ngày",
+            "footer": "Dự thảo để rà soát · Không phải tư vấn pháp lý",
+            "not_provided": "Chưa cung cấp",
+            "role_landlord": "Bên cho thuê",
+            "role_tenant": "Bên thuê",
+            "language_name": "Tiếng Việt",
+            "document_title": "Hợp đồng thuê nhà ở",
+        }
+
+    if lang not in {"en", "english"}:
+        raise ValueError("language must be 'en' or 'vi'.")
+
+    schedule = "; ".join(
+        f"{row['period']}: {_vnd(row['amount_due'])}"
+        for row in contract.rent_breakdown()
+    )
+    return {
+        "language": "en",
+        "title": "RESIDENTIAL LEASE AGREEMENT",
+        "subtitle": "ENGLISH VERSION · DRAFT FOR REVIEW",
+        "version": "Version",
+        "commitment": "Commitment",
+        "hash": "Off-chain SHA-256",
+        "parties": "PARTIES",
+        "party_headers": ["Role", "Full name", "ID / Passport", "Address"],
+        "landlord": "LANDLORD",
+        "tenant": "TENANT",
+        "terms": "LEASE TERMS",
+        "sections": [
+            ("1. PREMISES",
+             f"Rented premises address: {contract.property_address}. Description: {contract.property_description or 'Not provided'}."),
+            ("2. LEASE TERM",
+             f"The lease begins on {contract.start_date.isoformat()} and ends on {contract.end_date.isoformat()}. Partial months are prorated by actual occupied calendar days."),
+            ("3. RENT AND PAYMENT",
+             f"Monthly rent: {_vnd(contract.monthly_rent)}. Estimated rent for the stated term: {_vnd(contract.estimated_total_rent())}. Rent is due on day {contract.payment_day} of each month and shall be paid by: {contract.payment_method}. Calendar-month rent schedule: {schedule}."),
+            ("4. SECURITY DEPOSIT",
+             f"The agreed security deposit is {_vnd(contract.security_deposit)}. Any deduction or refund must be documented and handled in accordance with the parties' agreement and applicable law."),
+            ("5. UTILITIES AND SERVICES",
+             contract.utilities_included or "No utilities or services are included unless separately agreed in writing."),
+            ("6. MAINTENANCE AND REPAIRS",
+             contract.maintenance_responsibility or "Maintenance and repair responsibilities must be agreed by the parties in writing."),
+            ("7. NOTICE AND TERMINATION",
+             f"The agreed notice period is {contract.notice_days} days, subject to the agreement and applicable law."),
+            ("8. ADDITIONAL TERMS",
+             contract.special_terms.strip() or "None."),
+            ("9. GOVERNING LAW",
+             "Governing law: " + contract.governing_law),
+        ],
+        "acknowledgement": (
+            "The parties confirm that they have read, understood and reviewed the terms of this "
+            "version of the Agreement. The parties shall sign the final copy or use an appropriate "
+            "electronic-signature process."
+        ),
+        "signature": "Signature",
+        "date": "Date",
+        "footer": "Draft for review · Not legal advice",
+        "not_provided": "Not provided",
+        "role_landlord": "Landlord",
+        "role_tenant": "Tenant",
+        "language_name": "English",
+        "document_title": "Residential Lease Agreement",
+    }
+
+
+def build_lease_docx(
+    contract: LeaseContract,
+    document_version: dict | None = None,
+    language: str = "en",
+) -> bytes:
+    """Generate an English-only or Vietnamese-only DOCX lease draft."""
+    errors = contract.validate()
+    if errors:
+        raise ValueError("; ".join(errors))
+    content = _single_language_content(contract, language)
+    try:
+        from docx import Document
+        from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Inches, Pt, RGBColor
+    except ImportError as exc:
+        raise RuntimeError("DOCX export requires python-docx. Install the updated requirements.txt.") from exc
+
+    document = Document()
+    section = document.sections[0]
+    section.top_margin = Inches(0.65)
+    section.bottom_margin = Inches(0.65)
+    section.left_margin = Inches(0.75)
+    section.right_margin = Inches(0.75)
+
+    normal = document.styles["Normal"]
+    normal.font.name = "Arial"
+    normal.font.size = Pt(9)
+    normal.font.color.rgb = RGBColor(40, 54, 68)
+
+    title = document.add_paragraph()
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = title.add_run(content["title"])
+    run.bold = True
+    run.font.size = Pt(18)
+    run.font.color.rgb = RGBColor(24, 48, 77)
+
+    subtitle = document.add_paragraph(content["subtitle"])
+    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    subtitle.runs[0].italic = True
+    subtitle.runs[0].font.size = Pt(8)
+
+    if document_version:
+        document.add_paragraph(
+            f"{content['version']}: {document_version.get('version', 1)}    "
+            f"{content['commitment']}: {document_version.get('commitment', '')}"
+        )
+    else:
+        document.add_paragraph(f"{content['hash']}: {contract.document_hash()}")
+
+    document.add_heading(content["parties"], level=1)
+    table = document.add_table(rows=1, cols=4)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.style = "Light Shading Accent 1"
+    for cell, value in zip(table.rows[0].cells, content["party_headers"]):
+        cell.text = value
+        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        for run in cell.paragraphs[0].runs:
+            run.bold = True
+
+    party_rows = [
+        (content["role_landlord"], contract.landlord_name, contract.landlord_id, contract.landlord_address),
+        (content["role_tenant"], contract.tenant_name, contract.tenant_id, contract.tenant_address),
+    ]
+    for row in party_rows:
+        cells = table.add_row().cells
+        for cell, value in zip(cells, row):
+            cell.text = value or "—"
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+
+    document.add_heading(content["terms"], level=1)
+    for heading, body in content["sections"]:
+        document.add_heading(heading, level=2)
+        paragraph = document.add_paragraph(body)
+        paragraph.paragraph_format.space_after = Pt(8)
+
+    document.add_heading(
+        "XÁC NHẬN VÀ CHỮ KÝ" if content["language"] == "vi"
+        else "ACKNOWLEDGEMENT AND SIGNATURES",
+        level=1,
+    )
+    document.add_paragraph(content["acknowledgement"])
+    signatures = document.add_table(rows=2, cols=2)
+    signatures.alignment = WD_TABLE_ALIGNMENT.CENTER
+    signatures.cell(0, 0).text = content["landlord"]
+    signatures.cell(0, 1).text = content["tenant"]
+    signatures.cell(1, 0).text = (
+        f"\n\n{content['signature']}: ____________________\n{content['date']}: ____________________"
+    )
+    signatures.cell(1, 1).text = (
+        f"\n\n{content['signature']}: ____________________\n{content['date']}: ____________________"
+    )
+
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    footer.add_run(content["footer"]).font.size = Pt(8)
+
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def build_lease_pdf(
+    contract: LeaseContract,
+    document_version: dict | None = None,
+    language: str = "en",
+) -> bytes:
+    """Generate an English-only or Vietnamese-only PDF lease draft."""
+    errors = contract.validate()
+    if errors:
+        raise ValueError("; ".join(errors))
+    content = _single_language_content(contract, language)
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError as exc:
+        raise RuntimeError("PDF export requires reportlab. Install the updated requirements.txt.") from exc
+
+    regular_path, bold_path = _find_unicode_font()
+    if "LeaseSingleUnicode" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("LeaseSingleUnicode", regular_path))
+    if "LeaseSingleUnicode-Bold" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("LeaseSingleUnicode-Bold", bold_path))
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "LeaseSingleTitle", parent=styles["Title"], fontName="LeaseSingleUnicode-Bold",
+        fontSize=16, leading=20, alignment=TA_CENTER,
+        textColor=colors.HexColor("#18304d"), spaceAfter=5,
+    )
+    subtitle_style = ParagraphStyle(
+        "LeaseSingleSubtitle", parent=styles["Normal"], fontName="LeaseSingleUnicode",
+        fontSize=8, leading=11, alignment=TA_CENTER,
+        textColor=colors.HexColor("#52677c"), spaceAfter=10,
+    )
+    heading_style = ParagraphStyle(
+        "LeaseSingleHeading", parent=styles["Heading2"], fontName="LeaseSingleUnicode-Bold",
+        fontSize=10, leading=13, textColor=colors.HexColor("#2f6796"),
+        spaceBefore=10, spaceAfter=4,
+    )
+    body_style = ParagraphStyle(
+        "LeaseSingleBody", parent=styles["BodyText"], fontName="LeaseSingleUnicode",
+        fontSize=8.5, leading=12, spaceAfter=5,
+    )
+    small_style = ParagraphStyle(
+        "LeaseSingleSmall", parent=styles["BodyText"], fontName="LeaseSingleUnicode",
+        fontSize=7, leading=9, alignment=TA_CENTER,
+    )
+
+    def para(value: str, style=body_style):
+        return Paragraph(escape(str(value or "—")).replace("\n", "<br/>"), style)
+
+    story = [
+        para(content["title"], title_style),
+        para(content["subtitle"], subtitle_style),
+    ]
+    if document_version:
+        story.append(para(
+            f"{content['version']}: {document_version.get('version', 1)} · "
+            f"{content['commitment']}: {document_version.get('commitment', '')}",
+            small_style,
+        ))
+    else:
+        story.append(para(f"{content['hash']}: {contract.document_hash()}", small_style))
+
+    story += [Spacer(1, 5), para(content["parties"], heading_style)]
+    party_data = [[para(x, small_style) for x in content["party_headers"]]]
+    party_rows = [
+        (content["role_landlord"], contract.landlord_name, contract.landlord_id, contract.landlord_address),
+        (content["role_tenant"], contract.tenant_name, contract.tenant_id, contract.tenant_address),
+    ]
+    for row in party_rows:
+        party_data.append([para(x) for x in row])
+    party_table = Table(party_data, colWidths=[32*mm, 42*mm, 35*mm, 78*mm], repeatRows=1)
+    party_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf1f6")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d5e0e9")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story += [party_table, Spacer(1, 8), para(content["terms"], heading_style)]
+
+    for heading, body in content["sections"]:
+        story.append(para(heading, heading_style))
+        story.append(para(body, body_style))
+
+    story.append(para(
+        "XÁC NHẬN VÀ CHỮ KÝ" if content["language"] == "vi"
+        else "ACKNOWLEDGEMENT AND SIGNATURES",
+        heading_style,
+    ))
+    story.append(para(content["acknowledgement"], body_style))
+
+    signature_field = (
+        "{{Landlord Signature;role=Landlord;type=signature}}"
+        if content["language"] == "en"
+        else "{{Landlord Signature;role=Landlord;type=signature}}"
+    )
+    tenant_field = "{{Tenant Signature;role=Tenant;type=signature}}"
+    landlord_cell = Paragraph(
+        f"{escape(content['landlord'])}<br/><br/><br/>"
+        f"{escape(content['signature'])}: ____________________<br/>"
+        f"<font color='#FFFFFF' size='1'>{signature_field}</font><br/>"
+        f"{escape(content['date'])}: ____________________",
+        body_style,
+    )
+    tenant_cell = Paragraph(
+        f"{escape(content['tenant'])}<br/><br/><br/>"
+        f"{escape(content['signature'])}: ____________________<br/>"
+        f"<font color='#FFFFFF' size='1'>{tenant_field}</font><br/>"
+        f"{escape(content['date'])}: ____________________",
+        body_style,
+    )
+    signature_table = Table([[landlord_cell, tenant_cell]], colWidths=[93*mm, 93*mm], rowHeights=[37*mm])
+    signature_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d5e0e9")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.extend([signature_table, Spacer(1, 10), para(content["footer"], small_style)])
+
+    output = BytesIO()
+    doc = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=12*mm, leftMargin=12*mm,
+        topMargin=13*mm, bottomMargin=13*mm,
+        title=content["document_title"], author="LEASE SMART",
+    )
+    doc.build(story)
+    return output.getvalue()
