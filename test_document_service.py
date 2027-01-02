@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 
 from document_service import (
@@ -60,6 +61,8 @@ class SeparateLanguageDocumentTests(unittest.TestCase):
             xml = archive.read("word/document.xml").decode("utf-8")
         self.assertIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
         self.assertIn("TIỀN ĐẶT CỌC", xml)
+        self.assertIn("Nước được bao gồm.", xml)
+        self.assertIn("Chuyển khoản ngân hàng", xml)
         self.assertNotIn("RESIDENTIAL LEASE AGREEMENT", xml)
         self.assertIn("Nguyen Van A", xml)
 
@@ -74,6 +77,8 @@ class SeparateLanguageDocumentTests(unittest.TestCase):
             xml = archive.read("word/document.xml").decode("utf-8")
         self.assertIn("RESIDENTIAL LEASE AGREEMENT", xml)
         self.assertIn("SECURITY DEPOSIT", xml)
+        self.assertIn("Water included.", xml)
+        self.assertIn("Bank transfer", xml)
         self.assertNotIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
 
     def test_separate_language_pdfs_are_valid(self):
@@ -85,6 +90,23 @@ class SeparateLanguageDocumentTests(unittest.TestCase):
         self.assertTrue(english.startswith(b"%PDF"))
         self.assertGreater(len(vietnamese), 1000)
         self.assertGreater(len(english), 1000)
+
+    def test_standard_vietnamese_values_are_rendered_in_english_export(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        contract = replace(
+            self.make_contract(),
+            payment_method="Chuyển khoản ngân hàng",
+            governing_law="Pháp luật Việt Nam",
+            utilities_included="Nước, Điện được bao gồm.",
+        )
+        output = build_lease_docx(contract, language="en")
+        with ZipFile(BytesIO(output)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("Bank transfer", xml)
+        self.assertIn("Vietnamese law", xml)
+        self.assertIn("Water, Electricity included.", xml)
 
     def test_unsupported_document_language_is_rejected(self):
         contract = self.make_contract()
