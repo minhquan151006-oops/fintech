@@ -16,7 +16,7 @@ from lease_supabase_auth import (
     sign_out,
     sign_up_with_password,
 )
-from document_service import build_bilingual_docx, build_bilingual_pdf
+from document_service import build_lease_docx, build_lease_pdf
 from document_versioning import create_document_version
 from ai_lease_assistant import LeaseAssistantError, generate_lease_assistant_reply
 
@@ -58,6 +58,21 @@ st.set_page_config(
     layout="wide",
 )
 
+language_columns = st.columns([6, 1])
+with language_columns[1]:
+    app_language = st.segmented_control(
+        "Language / Ngôn ngữ",
+        options=["EN", "VN"],
+        default="EN",
+        key="app_language",
+        label_visibility="collapsed",
+    ) or "EN"
+
+
+def tr(english: str, vietnamese: str) -> str:
+    return vietnamese if app_language == "VN" else english
+
+
 st.markdown(
     """
     <style>
@@ -94,12 +109,12 @@ st.markdown(
 )
 
 st.markdown(
-    """
+    f"""
     <div class="lease-hero">
       <div>
-        <div class="eyebrow">RESIDENTIAL LEASE · VIETNAM</div>
-        <h1>Build a clear lease agreement.</h1>
-        <p>Enter the parties, property, term and payment conditions. Review, sign and download a complete draft.</p>
+        <div class="eyebrow">{tr("RESIDENTIAL LEASE · VIETNAM", "HỢP ĐỒNG THUÊ NHÀ Ở · VIỆT NAM")}</div>
+        <h1>{tr("Build a clear lease agreement.", "Tạo hợp đồng thuê nhà rõ ràng.")}</h1>
+        <p>{tr("Enter the parties, property, term and payment conditions. Review, sign and download a complete draft.", "Nhập thông tin các bên, bất động sản, thời hạn và điều kiện thanh toán. Kiểm tra và tải bản dự thảo hợp đồng.")}</p>
       </div>
       <div class="icon">🏠</div>
     </div>
@@ -109,69 +124,74 @@ st.markdown(
 
 today = date.today()
 with st.sidebar:
-    st.markdown("## Lease Builder")
-    st.caption("Residential agreement draft")
+    st.markdown(tr("## Lease Builder", "## Trình tạo hợp đồng thuê"))
+    st.caption(tr("Residential agreement draft", "Bản dự thảo hợp đồng thuê nhà"))
     st.divider()
-    st.markdown("### Agreement status")
-    st.info("Draft · for legal review")
-    st.caption("This tool creates a drafting document, not legal advice.")
+    st.markdown(tr("### Agreement status", "### Trạng thái hợp đồng"))
+    st.info(tr("Draft · for legal review", "Bản nháp · cần rà soát pháp lý"))
+    st.caption(tr("This tool creates a drafting document, not legal advice.", "Công cụ tạo bản dự thảo, không phải dịch vụ tư vấn pháp lý."))
 
 tab_builder, tab_preview, tab_assistant, tab_admin = st.tabs(
-    ["Contract details", "Preview & download", "AI Lease Assistant", "Landlord Admin"]
+    [
+        tr("Contract details", "Thông tin hợp đồng"),
+        tr("Preview & download", "Xem trước & tải xuống"),
+        tr("AI Lease Assistant", "Trợ lý AI hợp đồng"),
+        tr("Landlord Admin", "Quản trị chủ nhà"),
+    ]
 )
 
 with tab_builder:
-    st.subheader("1. Parties")
+    st.subheader(tr("1. Parties", "1. Các bên"))
     party1, party2 = st.columns(2)
     with party1:
-        landlord_name = st.text_input("Landlord full name", key="landlord_name")
-        landlord_id = st.text_input("Landlord ID / passport", key="landlord_id")
-        landlord_address = st.text_area("Landlord address", key="landlord_address", height=90)
+        landlord_name = st.text_input(tr("Landlord full name", "Họ và tên chủ nhà"), key="landlord_name")
+        landlord_id = st.text_input(tr("Landlord ID / passport", "CCCD / Hộ chiếu chủ nhà"), key="landlord_id")
+        landlord_address = st.text_area(tr("Landlord address", "Địa chỉ chủ nhà"), key="landlord_address", height=90)
     with party2:
-        tenant_name = st.text_input("Tenant full name", key="tenant_name")
-        tenant_id = st.text_input("Tenant ID / passport", key="tenant_id")
-        tenant_address = st.text_area("Tenant address", key="tenant_address", height=90)
+        tenant_name = st.text_input(tr("Tenant full name", "Họ và tên người thuê"), key="tenant_name")
+        tenant_id = st.text_input(tr("Tenant ID / passport", "CCCD / Hộ chiếu người thuê"), key="tenant_id")
+        tenant_address = st.text_area(tr("Tenant address", "Địa chỉ người thuê"), key="tenant_address", height=90)
 
-    st.subheader("2. Property")
-    property_address = st.text_area("Property address", key="property_address", height=90)
+    st.subheader(tr("2. Property", "2. Bất động sản"))
+    property_address = st.text_area(tr("Property address", "Địa chỉ bất động sản"), key="property_address", height=90)
     property_description = st.text_area(
-        "Property description",
-        placeholder="Apartment type, furnishing, area, floor, etc.",
+        tr("Property description", "Mô tả bất động sản"),
+        placeholder=tr("Apartment type, furnishing, area, floor, etc.", "Loại căn hộ, nội thất, diện tích, tầng, v.v."),
         key="property_description",
         height=90,
     )
 
-    st.subheader("3. Lease terms")
+    st.subheader(tr("3. Lease terms", "3. Điều khoản thuê"))
     term1, term2 = st.columns(2)
     with term1:
-        start_date = st.date_input("Start date", value=today, key="start_date")
+        start_date = st.date_input(tr("Start date", "Ngày bắt đầu"), value=today, key="start_date")
         monthly_rent = st.number_input(
-            "Monthly rent (VND)", min_value=0, value=10_000_000, step=500_000, key="monthly_rent"
+            tr("Monthly rent (VND)", "Tiền thuê hàng tháng (VND)"), min_value=0, value=10_000_000, step=500_000, key="monthly_rent"
         )
         payment_day = st.number_input(
-            "Payment due day", min_value=1, max_value=28, value=5, step=1, key="payment_day"
+            tr("Payment due day", "Ngày đến hạn thanh toán"), min_value=1, max_value=28, value=5, step=1, key="payment_day"
         )
         payment_method = st.text_input(
-            "Payment method", value="Bank transfer", key="payment_method"
+            tr("Payment method", "Phương thức thanh toán"), value=tr("Bank transfer", "Chuyển khoản ngân hàng"), key="payment_method"
         )
     with term2:
         end_date = st.date_input(
-            "End date", value=date(today.year + 1, today.month, today.day), key="end_date"
+            tr("End date", "Ngày kết thúc"), value=date(today.year + 1, today.month, today.day), key="end_date"
         )
         security_deposit = st.number_input(
-            "Security deposit (VND)", min_value=0, value=20_000_000, step=500_000, key="security_deposit"
+            tr("Security deposit (VND)", "Tiền đặt cọc (VND)"), min_value=0, value=20_000_000, step=500_000, key="security_deposit"
         )
         notice_days = st.number_input(
-            "Notice period (days)", min_value=0, value=30, step=1, key="notice_days"
+            tr("Notice period (days)", "Thời hạn thông báo (ngày)"), min_value=0, value=30, step=1, key="notice_days"
         )
         governing_law = st.text_input(
-            "Governing law", value="Vietnamese law", key="governing_law"
+            tr("Governing law", "Luật áp dụng"), value=tr("Vietnamese law", "Pháp luật Việt Nam"), key="governing_law"
         )
 
-    st.subheader("4. Responsibilities")
+    st.subheader(tr("4. Responsibilities", "4. Trách nhiệm của các bên"))
     utility_choice = st.multiselect(
-        "Utilities included",
-        ["Water", "Electricity", "Internet", "Trash collection", "Building management"],
+        tr("Utilities included", "Tiện ích được bao gồm"),
+        ["Water", "Electricity", "Internet", "Trash collection", "Building management"],\n        format_func=lambda value: {\n            "Water": tr("Water", "Nước"),\n            "Electricity": tr("Electricity", "Điện"),\n            "Internet": "Internet",\n            "Trash collection": tr("Trash collection", "Thu gom rác"),\n            "Building management": tr("Building management", "Phí quản lý tòa nhà"),\n        }[value],
         key="utility_choice",
     )
     utilities_included = (
@@ -179,13 +199,13 @@ with tab_builder:
     )
     maintenance_responsibility = st.text_area(
         "Maintenance responsibility",
-        value="Tenant is responsible for minor maintenance; the landlord is responsible for major structural repairs.",
+        value=tr("Tenant is responsible for minor maintenance; the landlord is responsible for major structural repairs.", "Người thuê chịu trách nhiệm bảo trì nhỏ; chủ nhà chịu trách nhiệm sửa chữa các hạng mục kết cấu chính."),
         key="maintenance_responsibility",
         height=100,
     )
     special_terms = st.text_area(
         "Additional terms",
-        placeholder="Pets, smoking, subletting, inventory, renovation, or other agreed terms.",
+        placeholder=tr("Pets, smoking, subletting, inventory, renovation, or other agreed terms.", "Thú nuôi, hút thuốc, cho thuê lại, tài sản bàn giao, sửa chữa hoặc các thỏa thuận khác."),
         key="special_terms",
         height=110,
     )
@@ -213,7 +233,7 @@ with tab_builder:
     )
 
     errors = validate_lease_contract(contract)
-    if st.button("Generate contract", type="primary", use_container_width=True):
+    if st.button(tr("Generate contract", "Tạo hợp đồng"), type="primary", use_container_width=True):
         if errors:
             for error in errors:
                 st.error(error)
@@ -228,7 +248,7 @@ with tab_builder:
             st.session_state["lease_contract"] = contract
             st.session_state["lease_document"] = build_contract(contract)
             st.session_state["lease_version_record"] = version_record.to_record()
-            st.success("Contract draft generated and frozen as version 1.")
+            st.success(tr("Contract draft generated and frozen as version 1.", "Đã tạo và khóa bản dự thảo hợp đồng phiên bản 1."))
 
 with tab_preview:
     contract = st.session_state.get("lease_contract")
@@ -399,8 +419,8 @@ with tab_assistant:
 
 
 with tab_admin:
-    st.subheader("Landlord administration")
-    st.caption("Manage your property portfolio, lease cash flows, deposits, inventory, handovers and renewals.")
+    st.subheader(tr("Landlord administration", "Quản trị chủ nhà"))
+    st.caption(tr("Manage your property portfolio, lease cash flows, deposits, inventory, handovers and renewals.", "Quản lý danh mục bất động sản, dòng tiền thuê, tiền đặt cọc, tài sản, bàn giao và gia hạn hợp đồng."))
 
     supabase_url = get_secret("SUPABASE_URL")
     supabase_publishable_key = (
