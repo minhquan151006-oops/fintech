@@ -252,8 +252,10 @@ def _import_generated_contract(store, properties: list[dict], leases: list[dict]
         st.rerun()
 
 
-def render_landlord_admin(store) -> None:
+def render_landlord_admin(store, language: str = "EN") -> None:
     """Render property, rent, deposit, inventory, handover and renewal management."""
+    def t(english: str, vietnamese: str) -> str:
+        return vietnamese if str(language).upper() == "VN" else english
     today = date.today()
     properties = store.list_records("properties")
     leases = store.list_records("leases")
@@ -268,18 +270,21 @@ def render_landlord_admin(store) -> None:
     leases_by_id = {x["id"]: x for x in leases}
     active_leases = [x for x in leases if _active(x, today) and x.get("status") != "Terminated"]
 
-    st.subheader("Landlord workspace")
-    st.caption("Manage properties, lease cash flows, deposits, handovers and renewals from one place.")
+    st.subheader(t("Landlord workspace", "Không gian quản trị chủ nhà"))
+    st.caption(t(
+        "Manage properties, lease cash flows, deposits, handovers and renewals from one place.",
+        "Quản lý bất động sản, dòng tiền thuê, tiền đặt cọc, bàn giao và gia hạn hợp đồng tại một nơi."
+    ))
     _import_generated_contract(store, properties, leases)
 
     overview, property_tab, finance_tab, inventory_tab, renewal_tab, blockchain_tab = st.tabs(
         [
-            "Overview",
-            "Properties & leases",
-            "Rent & deposits",
-            "Inventory & handover",
-            "Renewals & reports",
-            "Blockchain & signatures",
+            t("Overview", "Tổng quan"),
+            t("Properties & leases", "Bất động sản & hợp đồng thuê"),
+            t("Rent & deposits", "Tiền thuê & đặt cọc"),
+            t("Inventory & handover", "Tài sản & bàn giao"),
+            t("Renewals & reports", "Gia hạn & báo cáo"),
+            t("Blockchain & signatures", "Blockchain & chữ ký"),
         ]
     )
 
@@ -306,18 +311,18 @@ def render_landlord_admin(store) -> None:
         )
 
         metrics = st.columns(5)
-        metrics[0].metric("Properties", len(properties))
-        metrics[1].metric("Active leases", len(active_leases))
-        metrics[2].metric("Occupancy", f"{occupancy:.0f}%")
-        metrics[3].metric("Expected monthly rent", _money(expected_monthly))
-        metrics[4].metric("Outstanding rent", _money(outstanding))
+        metrics[0].metric(t("Properties", "Bất động sản"), len(properties))
+        metrics[1].metric(t("Active leases", "Hợp đồng đang hiệu lực"), len(active_leases))
+        metrics[2].metric(t("Occupancy", "Tỷ lệ lấp đầy"), f"{occupancy:.0f}%")
+        metrics[3].metric(t("Expected monthly rent", "Tiền thuê dự kiến hàng tháng"), _money(expected_monthly))
+        metrics[4].metric(t("Outstanding rent", "Tiền thuê còn phải thu"), _money(outstanding))
 
         second = st.columns(3)
-        second[0].metric("Rent collected this month", _money(received_this_month))
-        second[1].metric("Overdue installments", len(overdue))
-        second[2].metric("Deposits currently held", _money(deposit_held))
+        second[0].metric(t("Rent collected this month", "Tiền thuê đã thu tháng này"), _money(received_this_month))
+        second[1].metric(t("Overdue installments", "Kỳ thanh toán quá hạn"), len(overdue))
+        second[2].metric(t("Deposits currently held", "Tiền đặt cọc đang giữ"), _money(deposit_held))
 
-        st.markdown("#### Upcoming lease expirations")
+        st.markdown(t("#### Upcoming lease expirations", "#### Hợp đồng sắp hết hạn"))
         upcoming = []
         for lease in leases:
             try:
@@ -336,7 +341,7 @@ def render_landlord_admin(store) -> None:
         upcoming.sort(key=lambda x: x["Days remaining"])
         _display_table(upcoming, "No leases are expiring in the next 90 days.")
 
-        st.markdown("#### Monthly rent performance")
+        st.markdown(t("#### Monthly rent performance", "#### Tình hình thu tiền thuê hàng tháng"))
         months = []
         expected_values = []
         collected_values = []
@@ -362,13 +367,13 @@ def render_landlord_admin(store) -> None:
                 use_container_width=True,
             )
         else:
-            st.info("Rent analytics will appear after you add leases and record payments.")
+            st.info(t("Rent analytics will appear after you add leases and record payments.", "Phân tích tiền thuê sẽ hiển thị sau khi bạn thêm hợp đồng và ghi nhận thanh toán."))
 
         if overdue:
-            st.warning(f"{len(overdue)} rent installment(s) are overdue. Review them in Rent & deposits.")
+            st.warning(t(f"{len(overdue)} rent installment(s) are overdue. Review them in Rent & deposits.", f"Có {len(overdue)} kỳ thanh toán tiền thuê đã quá hạn. Vui lòng kiểm tra mục Tiền thuê & đặt cọc."))
 
     with property_tab:
-        st.markdown("#### Property portfolio")
+        st.markdown(t("#### Property portfolio", "#### Danh mục bất động sản"))
         property_rows = []
         for prop in properties:
             related = [x for x in active_leases if x.get("property_id") == prop["id"]]
@@ -382,18 +387,18 @@ def render_landlord_admin(store) -> None:
             })
         _display_table(property_rows, "No properties yet. Add your first rental property below.")
 
-        with st.expander("Add property", expanded=not properties):
+        with st.expander(t("Add property", "Thêm bất động sản"), expanded=not properties):
             with st.form("landlord_add_property_form"):
                 col1, col2 = st.columns(2)
                 with col1:
-                    prop_name = st.text_input("Property name / unit label")
-                    prop_address = st.text_area("Full property address")
-                    prop_type = st.selectbox("Property type", ["Apartment", "House", "Studio", "Room", "Villa", "Other"])
+                    prop_name = st.text_input(t("Property name / unit label", "Tên bất động sản / mã căn"))
+                    prop_address = st.text_area(t("Full property address", "Địa chỉ đầy đủ của bất động sản"))
+                    prop_type = st.selectbox(t("Property type", "Loại bất động sản"), ["Apartment", "House", "Studio", "Room", "Villa", "Other"])
                 with col2:
-                    bedrooms = st.number_input("Bedrooms", min_value=0, max_value=50, value=1)
-                    area_sqm = st.number_input("Area (m²)", min_value=0.0, max_value=100000.0, value=50.0, step=5.0)
-                    prop_notes = st.text_area("Property notes")
-                save_property = st.form_submit_button("Save property", type="primary")
+                    bedrooms = st.number_input(t("Bedrooms", "Số phòng ngủ"), min_value=0, max_value=50, value=1)
+                    area_sqm = st.number_input(t("Area (m²)", "Diện tích (m²)"), min_value=0.0, max_value=100000.0, value=50.0, step=5.0)
+                    prop_notes = st.text_area(t("Property notes", "Ghi chú bất động sản"))
+                save_property = st.form_submit_button(t("Save property", "Lưu bất động sản"), type="primary")
             if save_property:
                 if not prop_address.strip():
                     st.error("Property address is required.")
@@ -414,7 +419,7 @@ def render_landlord_admin(store) -> None:
                     st.rerun()
 
         if properties:
-            st.markdown("#### Add a lease to a property")
+            st.markdown(t("#### Add a lease to a property", "#### Thêm hợp đồng thuê cho bất động sản"))
             with st.form("landlord_add_lease_form"):
                 property_id = st.selectbox(
                     "Property",
@@ -463,7 +468,7 @@ def render_landlord_admin(store) -> None:
                     st.rerun()
 
         if properties:
-            st.markdown("#### Property records")
+            st.markdown(t("#### Property records", "#### Hồ sơ bất động sản"))
             property_to_remove = st.selectbox(
                 "Select a vacant property to remove",
                 options=[""] + [x["id"] for x in properties if not any(l.get("property_id") == x["id"] for l in leases)],
@@ -476,7 +481,7 @@ def render_landlord_admin(store) -> None:
                 st.rerun()
 
     with finance_tab:
-        st.markdown("#### Rent collection")
+        st.markdown(t("#### Rent collection", "#### Thu tiền thuê"))
         if not leases:
             st.info("Add a property and lease first.")
         else:
