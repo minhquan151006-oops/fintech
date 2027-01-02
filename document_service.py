@@ -421,7 +421,7 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
                 ("2. THỜI HẠN THUÊ",
                  f"Thời hạn thuê bắt đầu ngày {contract.start_date.strftime('%d/%m/%Y')} và kết thúc ngày {contract.end_date.strftime('%d/%m/%Y')}. Tiền thuê của tháng không trọn vẹn được tính theo số ngày thuê thực tế trên tổng số ngày của tháng dương lịch."),
                 ("3. TIỀN THUÊ VÀ THANH TOÁN",
-                 f"Tiền thuê hàng tháng: {_vnd(contract.monthly_rent)}. Tổng tiền thuê dự kiến trong thời hạn nêu trên: {_vnd(contract.estimated_total_rent())}. Tiền thuê đến hạn vào ngày {contract.payment_day} hàng tháng và được thanh toán bằng hình thức: {contract.payment_method}. Lịch tiền thuê theo tháng dương lịch: {schedule}."),
+                 f"Tiền thuê hàng tháng: {_vnd(contract.monthly_rent)}. Tổng tiền thuê dự kiến trong thời hạn nêu trên: {_vnd(contract.estimated_total_rent())}. Tiền thuê đến hạn vào ngày {contract.payment_day} hàng tháng và được thanh toán bằng hình thức: {payment_method}. Lịch tiền thuê theo tháng dương lịch: {schedule}."),
                 ("4. TIỀN ĐẶT CỌC",
                  f"Tiền đặt cọc theo thỏa thuận là {_vnd(contract.security_deposit)}. Mọi khoản khấu trừ hoặc hoàn trả tiền đặt cọc cần được ghi nhận bằng chứng từ và thực hiện theo thỏa thuận của các bên cùng quy định pháp luật áp dụng."),
                 ("5. TIỆN ÍCH VÀ DỊCH VỤ",
@@ -433,7 +433,7 @@ def _single_language_content(contract: LeaseContract, language: str) -> dict:
                 ("8. ĐIỀU KHOẢN BỔ SUNG",
                  contract.special_terms.strip() or "Không có."),
                 ("9. LUẬT ÁP DỤNG",
-                 "Pháp luật áp dụng: " + contract.governing_law),
+                 "Pháp luật áp dụng: " + governing_law),
             ],
             "acknowledgement": (
                 "Các bên xác nhận đã đọc, hiểu và xem xét các điều khoản của phiên bản hợp đồng này. "
