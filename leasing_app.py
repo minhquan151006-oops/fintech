@@ -484,7 +484,7 @@ with tab_admin:
     email_redirect_url = get_auth_email_redirect_url()
 
     if supabase_url and supabase_publishable_key:
-        st.markdown("#### Landlord account")
+        st.markdown(tr("#### Landlord account", "#### Tài khoản chủ nhà"))
         if st.session_state.get("supabase_access_token") and st.session_state.get("supabase_refresh_token"):
             try:
                 auth_client, auth_user, refreshed_tokens = restore_session(
@@ -500,7 +500,7 @@ with tab_admin:
                     "refresh_token", st.session_state["supabase_refresh_token"]
                 )
                 st.success(f"Signed in as {getattr(auth_user, 'email', 'landlord')}")
-                if st.button("Sign out", key="supabase_landlord_signout"):
+                if st.button(tr("Sign out", "Đăng xuất"), key="supabase_landlord_signout"):
                     sign_out(auth_client)
                     st.session_state.pop("supabase_access_token", None)
                     st.session_state.pop("supabase_refresh_token", None)
@@ -510,7 +510,7 @@ with tab_admin:
                     owner_id=str(auth_user.id),
                     sqlite_path=sqlite_path,
                 )
-                st.caption("Storage: Supabase · user-scoped database access protected by Row Level Security.")
+                st.caption(tr("Storage: Supabase · user-scoped database access protected by Row Level Security.", "Lưu trữ: Supabase · dữ liệu theo từng tài khoản, được bảo vệ bằng Row Level Security."))
                 render_landlord_admin(admin_store, language=app_language)
             except SupabaseAuthError as exc:
                 st.session_state.pop("supabase_access_token", None)
@@ -518,15 +518,15 @@ with tab_admin:
                 st.warning(str(exc))
                 st.rerun()
             except Exception as exc:
-                st.error("Could not open the authenticated landlord workspace.")
+                st.error(tr("Could not open the authenticated landlord workspace.", "Không thể mở không gian quản trị đã xác thực."))
                 st.code(str(exc))
         else:
-            login_tab, signup_tab = st.tabs(["Sign in", "Create account"])
+            login_tab, signup_tab = st.tabs([tr("Sign in", "Đăng nhập"), tr("Create account", "Tạo tài khoản")])
             with login_tab:
                 with st.form("supabase_landlord_login_form"):
-                    email = st.text_input("Email address", key="landlord_login_email")
-                    password = st.text_input("Password", type="password", key="landlord_login_password")
-                    login_submit = st.form_submit_button("Sign in", type="primary")
+                    email = st.text_input(tr("Email address", "Địa chỉ email"), key="landlord_login_email")
+                    password = st.text_input(tr("Password", "Mật khẩu"), type="password", key="landlord_login_password")
+                    login_submit = st.form_submit_button(tr("Sign in", "Đăng nhập"), type="primary")
                 if login_submit:
                     try:
                         auth_client, auth_user, tokens = sign_in_with_password(
@@ -539,15 +539,15 @@ with tab_admin:
                         st.error(str(exc))
             with signup_tab:
                 with st.form("supabase_landlord_signup_form"):
-                    new_email = st.text_input("Email address", key="landlord_signup_email")
-                    new_password = st.text_input("Password (at least 8 characters)", type="password", key="landlord_signup_password")
-                    confirm_password = st.text_input("Confirm password", type="password", key="landlord_signup_confirm")
-                    signup_submit = st.form_submit_button("Create landlord account")
+                    new_email = st.text_input(tr("Email address", "Địa chỉ email"), key="landlord_signup_email")
+                    new_password = st.text_input(tr("Password (at least 8 characters)", "Mật khẩu (ít nhất 8 ký tự)"), type="password", key="landlord_signup_password")
+                    confirm_password = st.text_input(tr("Confirm password", "Xác nhận mật khẩu"), type="password", key="landlord_signup_confirm")
+                    signup_submit = st.form_submit_button(tr("Create landlord account", "Tạo tài khoản chủ nhà"))
                 if signup_submit:
                     if new_password != confirm_password:
-                        st.error("Passwords do not match.")
+                        st.error(tr("Passwords do not match.", "Mật khẩu xác nhận không khớp."))
                     elif len(new_password) < 8:
-                        st.error("Use a password with at least 8 characters.")
+                        st.error(tr("Use a password with at least 8 characters.", "Mật khẩu phải có ít nhất 8 ký tự."))
                     else:
                         try:
                             auth_client, auth_user, tokens, signed_in = sign_up_with_password(
@@ -560,7 +560,7 @@ with tab_admin:
                             if signed_in:
                                 st.session_state["supabase_access_token"] = tokens["access_token"]
                                 st.session_state["supabase_refresh_token"] = tokens["refresh_token"]
-                                st.success("Account created.")
+                                st.success(tr("Account created.", "Đã tạo tài khoản."))
                                 st.rerun()
                             elif auth_user and not getattr(auth_user, "identities", None):
                                 st.info(
@@ -587,13 +587,13 @@ with tab_admin:
 
             with st.form("supabase_resend_confirmation_form"):
                 resend_email = st.text_input(
-                    "Email address for a new confirmation link",
+                    tr("Email address for a new confirmation link", "Email để nhận liên kết xác nhận mới"),
                     key="landlord_resend_email",
                 )
-                resend_submit = st.form_submit_button("Resend confirmation email")
+                resend_submit = st.form_submit_button(tr("Resend confirmation email", "Gửi lại email xác nhận"))
             if resend_submit:
                 if not resend_email.strip():
-                    st.error("Enter the email address used when creating the landlord account.")
+                    st.error(tr("Enter the email address used when creating the landlord account.", "Nhập địa chỉ email đã dùng để tạo tài khoản chủ nhà."))
                 else:
                     try:
                         resend_signup_confirmation(
@@ -638,7 +638,7 @@ with tab_admin:
                     st.rerun()
                 st.error("Incorrect administrator password.")
         else:
-            if st.button("Lock local demo Admin", key="lock_landlord_admin"):
+            if st.button(tr("Lock local demo Admin", "Khóa trang quản trị bản demo"), key="lock_landlord_admin"):
                 st.session_state["landlord_admin_authenticated"] = False
                 st.rerun()
             try:
