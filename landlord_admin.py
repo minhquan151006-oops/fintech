@@ -975,18 +975,18 @@ def render_landlord_admin(store, language: str = "EN") -> None:
         report_cols[0].metric("Rent scheduled", _money(scheduled))
         report_cols[1].metric("Rent collected", _money(collected))
         report_cols[2].metric("Scheduled less collected", _money(outstanding_period))
-        st.caption(
-            t("This summary is based on recorded installments and payment entries. ")
-            "It is an operational report, not an accounting or tax statement."
-        )
+        st.caption(t(
+            "This summary is based on recorded installments and payment entries. It is an operational report, not an accounting or tax statement.",
+            "Bản tổng hợp này dựa trên các kỳ thanh toán và khoản thanh toán đã ghi nhận. Đây là báo cáo vận hành, không phải báo cáo kế toán hoặc thuế."
+        ))
 
 
     with blockchain_tab:
         st.markdown(t("#### Sepolia contract registry"))
-        st.caption(
-            t("Anchor salted document commitments and verify immutable lease versions. ")
-            "The blockchain receives opaque IDs and hashes only — never names, addresses, rent or documents."
-        )
+        st.caption(t(
+            "Anchor salted document commitments and verify immutable lease versions. The blockchain receives opaque IDs and hashes only — never names, addresses, rent or documents.",
+            "Ghi nhận mã cam kết tài liệu có muối và xác minh các phiên bản hợp đồng bất biến. Blockchain chỉ nhận mã định danh và mã băm, không nhận tên, địa chỉ, tiền thuê hoặc tài liệu."
+        ))
         try:
             chain = LeaseChainClient.from_secrets(require_signer=False)
             network_status = chain.status()
@@ -999,10 +999,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
             )
         except ChainConfigurationError as exc:
             chain = None
-            st.info(
-                t("Blockchain connection is not configured yet. Add SEPOLIA_RPC_URL and ")
-                "LEASE_REGISTRY_ADDRESS after deploying contracts/src/LeaseRegistry.sol."
-            )
+            st.info(t(
+                "Blockchain connection is not configured yet. Add SEPOLIA_RPC_URL and LEASE_REGISTRY_ADDRESS after deploying contracts/src/LeaseRegistry.sol.",
+                "Kết nối blockchain chưa được cấu hình. Hãy thêm SEPOLIA_RPC_URL và LEASE_REGISTRY_ADDRESS sau khi triển khai contracts/src/LeaseRegistry.sol."
+            ))
             st.caption(str(exc))
 
         lease_version_records = store.list_records("lease_versions")
@@ -1114,11 +1114,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
 
                 st.divider()
                 st.markdown(t("#### Electronic signing"))
-                st.caption(
-                    t("Plan A: Dropbox Sign. Plan B: DocuSeal. Both send the same frozen PDF ")
-                    "to the landlord first and the tenant second. A lease is not activated "
-                    "until both provider-verified signatures match this exact Sepolia-anchored version."
-                )
+                st.caption(t(
+                    "Plan A: Dropbox Sign. Plan B: DocuSeal. Both send the same frozen PDF to the landlord first and the tenant second. A lease is not activated until both provider-verified signatures match this exact Sepolia-anchored version.",
+                    "Phương án A: Dropbox Sign. Phương án B: DocuSeal. Cả hai đều gửi cùng một tệp PDF đã khóa cho chủ nhà trước, sau đó đến người thuê. Hợp đồng chỉ được kích hoạt khi cả hai chữ ký đã xác minh khớp với đúng phiên bản đã ghi nhận trên Sepolia."
+                ))
 
                 def _read_secret(name: str) -> str:
                     try:
@@ -1152,10 +1151,10 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                     st.caption(t("Configure DOCUSEAL_API_KEY and DOCUSEAL_WEBHOOK_URL in Streamlit Secrets. Direct PDF submission requires DocuSeal Pro API access."))
 
                 if not getattr(store, "is_cloud_persistent", False):
-                    st.warning(
-                        t("Electronic signing requires authenticated Supabase storage. ")
-                        "Local SQLite demo records cannot receive durable provider callbacks or private signed-document storage."
-                    )
+                    st.warning(t(
+                        "Electronic signing requires authenticated Supabase storage. Local SQLite demo records cannot receive durable provider callbacks or private signed-document storage.",
+                        "Ký điện tử yêu cầu bộ lưu trữ Supabase đã xác thực. Bản ghi SQLite cục bộ không thể tiếp nhận callback bền vững từ nhà cung cấp hoặc lưu trữ riêng tư tài liệu đã ký."
+                    ))
                 elif not provider_client:
                     st.info(f"Add the {provider_name} API key to Streamlit Secrets to enable sending.")
                 elif not webhook_url.startswith("https://"):
@@ -1346,7 +1345,7 @@ def render_landlord_admin(store, language: str = "EN") -> None:
                 else:
                     st.caption(t("No private cloud document copies are saved for this version."))
 
-                st.info(
-                    t("Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, ")
-                    "checks both signer identities and the completed artifact, and stores evidence privately before blockchain activation."
-                )
+                st.info(t(
+                    "Completion is not inferred from a typed name or checkbox. The HTTPS listener verifies the selected provider's callback, checks both signer identities and the completed artifact, and stores evidence privately before blockchain activation.",
+                    "Không xác định việc hoàn tất chỉ dựa trên tên nhập hoặc ô đánh dấu. HTTPS listener xác minh callback của nhà cung cấp, kiểm tra danh tính hai người ký và tài liệu đã hoàn tất, sau đó lưu bằng chứng riêng tư trước khi kích hoạt blockchain."
+                ))
