@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from document_service import build_bilingual_docx, build_bilingual_pdf
+from document_service import (\n    build_bilingual_docx, build_bilingual_pdf, build_lease_docx, build_lease_pdf,\n)
 from document_versioning import create_document_version
 from lease_contract import LeaseContract
 
@@ -41,6 +41,55 @@ class BilingualDocumentTests(unittest.TestCase):
         output = build_bilingual_pdf(contract, version)
         self.assertTrue(output.startswith(b"%PDF"))
         self.assertGreater(len(output), 1000)
+
+
+class SeparateLanguageDocumentTests(unittest.TestCase):
+    def make_contract(self):
+        return BilingualDocumentTests().make_contract()
+
+    def test_vietnamese_docx_contains_vietnamese_only_labels(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        contract = self.make_contract()
+        version = create_document_version("lease-vi", 1, contract.payload()).to_record()
+        output = build_lease_docx(contract, version, language="vi")
+        with ZipFile(BytesIO(output)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
+        self.assertIn("TIỀN ĐẶT CỌC", xml)
+        self.assertNotIn("RESIDENTIAL LEASE AGREEMENT", xml)
+        self.assertIn("Nguyen Van A", xml)
+
+    def test_english_docx_contains_english_only_labels(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        contract = self.make_contract()
+        version = create_document_version("lease-en", 1, contract.payload()).to_record()
+        output = build_lease_docx(contract, version, language="en")
+        with ZipFile(BytesIO(output)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("RESIDENTIAL LEASE AGREEMENT", xml)
+        self.assertIn("SECURITY DEPOSIT", xml)
+        self.assertNotIn("HỢP ĐỒNG THUÊ NHÀ Ở", xml)
+
+    def test_separate_language_pdfs_are_valid(self):
+        contract = self.make_contract()
+        version = create_document_version("lease-pdf", 1, contract.payload()).to_record()
+        vietnamese = build_lease_pdf(contract, version, language="vi")
+        english = build_lease_pdf(contract, version, language="en")
+        self.assertTrue(vietnamese.startswith(b"%PDF"))
+        self.assertTrue(english.startswith(b"%PDF"))
+        self.assertGreater(len(vietnamese), 1000)
+        self.assertGreater(len(english), 1000)
+
+    def test_unsupported_document_language_is_rejected(self):
+        contract = self.make_contract()
+        with self.assertRaises(ValueError):
+            build_lease_docx(contract, language="fr")
+
+
 
 
 if __name__ == "__main__":
