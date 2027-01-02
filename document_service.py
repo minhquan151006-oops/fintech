@@ -356,23 +356,28 @@ def _localized_standard_value(value: str, language: str) -> str:
         "Khác": ("Other", "Khác"),
         "Vietnamese law": ("Vietnamese law", "Pháp luật Việt Nam"),
         "Pháp luật Việt Nam": ("Vietnamese law", "Pháp luật Việt Nam"),
+        "No utilities included.": ("No utilities included.", "Không bao gồm tiện ích nào."),
+        "Không bao gồm tiện ích nào.": ("No utilities included.", "Không bao gồm tiện ích nào."),
     }
     if text.strip() in exact_values:
         return exact_values[text.strip()][1 if is_vi else 0]
 
-    replacements = [
-        ("No utilities included.", "Không bao gồm tiện ích nào.", "No utilities included.", "Không bao gồm tiện ích nào."),
-        ("Building management", "Phí quản lý tòa nhà", "Building management", "Phí quản lý tòa nhà"),
-        ("Trash collection", "Thu gom rác", "Trash collection", "Thu gom rác"),
-        ("Electricity", "Điện", "Electricity", "Điện"),
-        ("Water", "Nước", "Water", "Nước"),
-        (" included.", " được bao gồm.", " included.", " được bao gồm."),
+    terms = [
+        ("Building management", "Phí quản lý tòa nhà"),
+        ("Trash collection", "Thu gom rác"),
+        ("Electricity", "Điện"),
+        ("Water", "Nước"),
     ]
-    for english, vietnamese, _, _ in replacements:
-        if is_vi:
-            text = text.replace(english, vietnamese)
-        else:
-            text = text.replace(vietnamese, english)
+    for english, vietnamese in terms:
+        text = text.replace(english, vietnamese) if is_vi else text.replace(vietnamese, english)
+
+    # Translate the standard "included" suffix, with or without a final full stop.
+    if is_vi:
+        text = text.replace(" included.", " được bao gồm.")
+        text = text.replace(" included", " được bao gồm")
+    else:
+        text = text.replace(" được bao gồm.", " included.")
+        text = text.replace(" được bao gồm", " included")
     return text
 
 
