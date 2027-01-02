@@ -191,20 +191,36 @@ with tab_builder:
     st.subheader(tr("4. Responsibilities", "4. Trách nhiệm của các bên"))
     utility_choice = st.multiselect(
         tr("Utilities included", "Tiện ích được bao gồm"),
-        ["Water", "Electricity", "Internet", "Trash collection", "Building management"],\n        format_func=lambda value: {\n            "Water": tr("Water", "Nước"),\n            "Electricity": tr("Electricity", "Điện"),\n            "Internet": "Internet",\n            "Trash collection": tr("Trash collection", "Thu gom rác"),\n            "Building management": tr("Building management", "Phí quản lý tòa nhà"),\n        }[value],
+        ["Water", "Electricity", "Internet", "Trash collection", "Building management"],
+        format_func=lambda value: {
+            "Water": tr("Water", "Nước"),
+            "Electricity": tr("Electricity", "Điện"),
+            "Internet": "Internet",
+            "Trash collection": tr("Trash collection", "Thu gom rác"),
+            "Building management": tr("Building management", "Phí quản lý tòa nhà"),
+        }[value],
         key="utility_choice",
     )
+    utility_labels = {
+        "Water": tr("Water", "Nước"),
+        "Electricity": tr("Electricity", "Điện"),
+        "Internet": "Internet",
+        "Trash collection": tr("Trash collection", "Thu gom rác"),
+        "Building management": tr("Building management", "Phí quản lý tòa nhà"),
+    }
     utilities_included = (
-        ", ".join(utility_choice) + " included." if utility_choice else "No utilities included."
+        ", ".join(utility_labels[value] for value in utility_choice)
+        + tr(" included.", " được bao gồm.")
+        if utility_choice else tr("No utilities included.", "Không bao gồm tiện ích nào.")
     )
     maintenance_responsibility = st.text_area(
-        "Maintenance responsibility",
+        tr("Maintenance responsibility", "Trách nhiệm bảo trì, sửa chữa"),
         value=tr("Tenant is responsible for minor maintenance; the landlord is responsible for major structural repairs.", "Người thuê chịu trách nhiệm bảo trì nhỏ; chủ nhà chịu trách nhiệm sửa chữa các hạng mục kết cấu chính."),
         key="maintenance_responsibility",
         height=100,
     )
     special_terms = st.text_area(
-        "Additional terms",
+        tr("Additional terms", "Điều khoản bổ sung"),
         placeholder=tr("Pets, smoking, subletting, inventory, renovation, or other agreed terms.", "Thú nuôi, hút thuốc, cho thuê lại, tài sản bàn giao, sửa chữa hoặc các thỏa thuận khác."),
         key="special_terms",
         height=110,
@@ -255,11 +271,14 @@ with tab_preview:
     document = st.session_state.get("lease_document")
 
     if contract is None:
-        st.info("Complete the contract details, then select **Generate contract**.")
+        st.info(tr(
+            "Complete the contract details, then select Generate contract.",
+            "Hoàn tất thông tin hợp đồng, sau đó chọn Tạo hợp đồng."
+        ))
     else:
         current_errors = validate_lease_contract(contract)
         if current_errors:
-            st.warning("The saved draft needs correction.")
+            st.warning(tr("The saved draft needs correction.", "Bản dự thảo đã lưu cần được chỉnh sửa."))
             for error in current_errors:
                 st.caption(error)
         else:
@@ -267,49 +286,89 @@ with tab_preview:
                 contract.monthly_rent, contract.start_date, contract.end_date
             )
             m1, m2, m3 = st.columns(3)
-            m1.metric("Lease term", f"{summary['months']} months")
-            m2.metric("Monthly rent", f"{summary['monthly_rent']:,.0f} VND")
-            m3.metric("Estimated total", f"{summary['total_rent']:,.0f} VND")
+            m1.metric(tr("Lease term", "Thời hạn thuê"), tr(f"{summary['months']} months", f"{summary['months']} tháng"))
+            m2.metric(tr("Monthly rent", "Tiền thuê hàng tháng"), f"{summary['monthly_rent']:,.0f} VND")
+            m3.metric(tr("Estimated total", "Tổng tiền thuê dự kiến"), f"{summary['total_rent']:,.0f} VND")
 
             version_record = st.session_state.get("lease_version_record")
             if version_record:
                 st.caption(
-                    f"Version {version_record['version']} · Salted commitment: "
-                    f"{version_record['commitment']}"
+                    f"{tr('Version', 'Phiên bản')} {version_record['version']} · "
+                    f"{tr('Salted commitment', 'Mã cam kết có muối')}: {version_record['commitment']}"
                 )
-            download_cols = st.columns(3)
-            download_cols[0].download_button(
-                "Download TXT",
-                data=document,
-                file_name="residential_lease_agreement.txt",
-                mime="text/plain",
-                use_container_width=True,
-            )
-            try:
-                docx_bytes = build_bilingual_docx(contract, version_record)
-                download_cols[1].download_button(
-                    "Download bilingual DOCX",
-                    data=docx_bytes,
-                    file_name="lease_agreement_bilingual.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    use_container_width=True,
-                )
-            except Exception as exc:
-                download_cols[1].button("DOCX unavailable", disabled=True, use_container_width=True)
-                st.warning(f"DOCX export: {exc}")
-            try:
-                pdf_bytes = build_bilingual_pdf(contract, version_record)
-                download_cols[2].download_button(
-                    "Download bilingual PDF",
-                    data=pdf_bytes,
-                    file_name="lease_agreement_bilingual.pdf",
-                    mime="application/pdf",
-                    use_container_width=True,
-                )
-            except Exception as exc:
-                download_cols[2].button("PDF unavailable", disabled=True, use_container_width=True)
-                st.warning(f"PDF export: {exc}")
-            st.code(document, language="markdown")
+
+            st.markdown(tr("### Download a separate contract in each language", "### Tải hợp đồng riêng cho từng ngôn ngữ"))
+            st.caption(tr(
+                "The Vietnamese and English documents use the same saved lease data and version commitment. Free-text fields remain exactly as entered; they are not automatically translated.",
+                "Tài liệu tiếng Việt và tiếng Anh sử dụng cùng dữ liệu hợp đồng và mã cam kết phiên bản. Nội dung văn bản do bạn tự nhập được giữ nguyên, không tự động dịch."
+            ))
+
+            vi_col, en_col = st.columns(2)
+            with vi_col:
+                with st.container(border=True):
+                    st.markdown("**🇻🇳 Tiếng Việt**")
+                    vi_docx_col, vi_pdf_col = st.columns(2)
+                    try:
+                        vi_docx = build_lease_docx(contract, version_record, language="vi")
+                        vi_docx_col.download_button(
+                            "Tải DOCX",
+                            data=vi_docx,
+                            file_name="hop_dong_thue_nha_tieng_viet.docx",
+                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            use_container_width=True,
+                            key="download_vi_docx",
+                        )
+                    except Exception as exc:
+                        vi_docx_col.button("DOCX chưa khả dụng", disabled=True, use_container_width=True)
+                        st.warning(f"Xuất DOCX tiếng Việt: {exc}")
+                    try:
+                        vi_pdf = build_lease_pdf(contract, version_record, language="vi")
+                        vi_pdf_col.download_button(
+                            "Tải PDF",
+                            data=vi_pdf,
+                            file_name="hop_dong_thue_nha_tieng_viet.pdf",
+                            mime="application/pdf",
+                            use_container_width=True,
+                            key="download_vi_pdf",
+                        )
+                    except Exception as exc:
+                        vi_pdf_col.button("PDF chưa khả dụng", disabled=True, use_container_width=True)
+                        st.warning(f"Xuất PDF tiếng Việt: {exc}")
+
+            with en_col:
+                with st.container(border=True):
+                    st.markdown("**🇬🇧 English**")
+                    en_docx_col, en_pdf_col = st.columns(2)
+                    try:
+                        en_docx = build_lease_docx(contract, version_record, language="en")
+                        en_docx_col.download_button(
+                            "Download DOCX",
+                            data=en_docx,
+                            file_name="residential_lease_agreement_english.docx",
+                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            use_container_width=True,
+                            key="download_en_docx",
+                        )
+                    except Exception as exc:
+                        en_docx_col.button("DOCX unavailable", disabled=True, use_container_width=True)
+                        st.warning(f"English DOCX export: {exc}")
+                    try:
+                        en_pdf = build_lease_pdf(contract, version_record, language="en")
+                        en_pdf_col.download_button(
+                            "Download PDF",
+                            data=en_pdf,
+                            file_name="residential_lease_agreement_english.pdf",
+                            mime="application/pdf",
+                            use_container_width=True,
+                            key="download_en_pdf",
+                        )
+                    except Exception as exc:
+                        en_pdf_col.button("PDF unavailable", disabled=True, use_container_width=True)
+                        st.warning(f"English PDF export: {exc}")
+
+            if document:
+                with st.expander(tr("View original English text draft", "Xem nội dung bản nháp văn bản tiếng Anh")):
+                    st.code(document, language="markdown")
 
 
 
